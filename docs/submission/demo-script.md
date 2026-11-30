@@ -1,5 +1,7 @@
 # VisitEcho walkthrough
 
+The [finished recording](VisitEcho-YouTube-Demo.mp4) runs for 2 minutes 44 seconds. The script below is for recording another take.
+
 **Target runtime** 2 minutes 35 seconds, including a short playback clip. Record with fictional visits only. Submit a public or unlisted YouTube link by **30 November at 11:59 p.m.** with the public repository and PDF pitch deck. Include a live URL if available.
 
 ## Recording setup

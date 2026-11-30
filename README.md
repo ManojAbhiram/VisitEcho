@@ -2,18 +2,7 @@
 
 VisitEcho connects multilingual patient intake, clinician-confirmed instructions, teach-back, and private replay in one clinic visit. Use fictional visits and identities for the hackathon build and local validation.
 
-## Project structure
-
-| Path | Responsibility |
-| --- | --- |
-| `apps/web/src/pages/` | Patient, staff, and caregiver screens |
-| `apps/web/src/components/` | Shared controls, dialog, and voice capture |
-| `apps/api/app/` | FastAPI application entry point and role-based routes |
-| `apps/api/app/core/`, `db/`, `services/` | Visit state, SQLite storage, and speech processing |
-| `apps/api/tests/` | Backend contract and recovery tests |
-| `docs/` | Product requirements, design decisions, and test plans |
-
-The production container serves the built React application and role APIs through a single FastAPI process. [Architecture](docs/architecture.md)
+**Hackathon materials** · [Pitch deck PDF](docs/submission/VisitEcho-Pitch-Deck.pdf) · [Demo recording MP4](docs/submission/VisitEcho-YouTube-Demo.mp4) (2:44) · [Recording script](docs/submission/demo-script.md)
 
 ## Run the prototype with Docker
 
@@ -38,6 +27,29 @@ Press Ctrl+C to stop the foreground service, or run `docker compose down` from a
 For a separate urgency demo, create a second visit and select **Urgent answer** under **Simulated speech controls**. Choose **Try a voice response** to show the patient handoff and the **Nurse review** row at the top of the staff queue.
 
 The [approved visit design](docs/design/clinic-visit-design.md) has the scripted language cases. The [implementation plan](docs/design/wispr-clinic-epic.md) records the timing targets and release checks.
+
+## Repository layout
+
+```text
+apps/
+  api/              FastAPI routes, visit logic, SQLite, and provider adapters
+    app/
+    tests/          API contract and recovery tests
+  web/              React patient, staff, and caregiver screens
+    src/
+      test/         Browser and speech checks
+docs/
+  design/           Clinic workflow and wireframe
+  product/          Product requirements
+  submission/       Pitch deck PDF, editable deck, and demo materials
+  testing/          Test plans and live speech checks
+docker-compose.yml  Key-free reviewer setup on port 8000
+Dockerfile          Builds React and serves it with FastAPI
+DESIGN.md           VisitEcho design system
+.env.example        Optional local configuration
+```
+
+The container serves the React application and role APIs through one FastAPI process. See the [architecture](docs/architecture.md) for the visit and speech flows.
 
 ## Run directly on Windows
 
@@ -88,10 +100,6 @@ Compose reads optional local overrides from `.env`, with PowerShell environment 
 
 If `docker version` can’t connect to the Linux engine, start Docker Desktop and wait for it to become ready. If the readiness URL is unavailable after startup, check `docker compose ps` and `docker compose logs visitecho`. If an action fails after submission, reload the relevant visit or queue to check its current state before retrying.
 
-## Event packaging
+## External hosting
 
-Submit once by **30 November at 11:59 p.m.** with the public GitHub repository, a public or unlisted YouTube walkthrough of at most three minutes, and a PDF pitch deck. The deck should describe the problem and solution, the intended users and size of the opportunity, provider dependencies and fallbacks, and the launch plan in readable text.
-
-A live link is optional. For external hosting, configure hosted mode and a strong staff password, use HTTPS, and mount persistent storage for SQLite. Verify the chosen speech providers before describing live recognition or language coverage in the walkthrough. The default walkthrough uses simulated speech.
-
-The [pitch deck](docs/submission/VisitEcho-Pitch-Deck.pdf), [synthetic walkthrough](docs/submission/VisitEcho-Synthetic-Walkthrough.mp4), and [script for the hands-free recording](docs/submission/demo-script.md) are in the repository.
+Configure hosted mode and a strong staff password, serve the app over HTTPS, and mount persistent storage for SQLite. The [live speech checks](docs/testing/live-speech.md) describe how to verify provider access, recognition, and playback.

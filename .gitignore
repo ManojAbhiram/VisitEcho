@@ -3,6 +3,7 @@
 !.env.example
 /.local/
 /.agents/
+/.aws/
 /.claude/
 /.codex/
 /.gstack/
@@ -11,8 +12,8 @@
 /skills/
 /AGENTS.md
 .venv/
-/.pytest_cache/
-/pytest-cache-files-*/
+.pytest_cache/
+pytest-cache-files-*/
 __pycache__/
 *.py[cod]
 *.db

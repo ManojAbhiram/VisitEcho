@@ -8,6 +8,7 @@
 .superpowers
 skills
 AGENTS.md
+docs
 .env
 .env.*
 .local

@@ -55,14 +55,14 @@
     .section, .label { font-size: 14px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--deep); }
     .section { margin: 0; }
     .label { margin: 0 0 8px; }
-    .content { margin-top: 38px; }
+    .content { margin-top: 48px; }
     h1, h2, h3, p { margin: 0; }
     h1, h2, h3 { letter-spacing: -.025em; }
-    h1 { font-size: 65px; line-height: 1.08; max-width: 620px; }
-    h2 { font-size: 45px; line-height: 1.15; }
-    h3 { font-size: 24px; line-height: 1.25; }
+    h1 { font-size: 68px; line-height: 1.06; max-width: 620px; }
+    h2 { font-size: 48px; line-height: 1.12; }
+    h3 { font-size: 25px; line-height: 1.25; }
     .intro { color: var(--muted); margin-top: 14px; max-width: 960px; }
-    .body { color: var(--muted); margin-top: 8px; font-size: 18px; }
+    .body { color: var(--muted); margin-top: 8px; font-size: 19px; }
     .cover { display: grid; grid-template-columns: 1.45fr 1fr; align-items: center; gap: 48px; flex: 1; }
     .cover .intro { max-width: 620px; font-size: 23px; }
     .hand-off { background: var(--deep); color: var(--surface); border-radius: 12px; padding: 28px 32px; }
@@ -70,11 +70,11 @@
     .hand-off ol { margin: 0; padding: 0; list-style: none; }
     .hand-off li { padding: 13px 0; font-size: 27px; font-weight: 700; border-bottom: 1px solid #ffffff4d; }
     .hand-off li:last-child { border-bottom: 0; padding-bottom: 0; }
-    .row { display: grid; gap: 16px; margin-top: 24px; }
+    .row { display: grid; gap: 16px; margin-top: 32px; }
     .three { grid-template-columns: repeat(3, 1fr); }
     .two { grid-template-columns: 1fr 1.1fr; }
-    .card { border: 1px solid var(--divider); background: var(--surface); border-radius: 12px; padding: 22px 24px; }
-    .callout { background: var(--selected); border: 1px solid var(--accent); border-radius: 12px; padding: 16px 24px; margin-top: 16px; font-size: 18px; }
+    .card { border: 1px solid var(--divider); background: var(--surface); border-radius: 12px; padding: 24px; }
+    .callout { background: var(--selected); border-left: 4px solid var(--primary); border-radius: 8px; padding: 16px 24px; margin-top: 24px; font-size: 18px; }
     .callout strong { color: var(--deep); }
     .market { background: var(--deep); color: var(--surface); border-color: var(--deep); }
     .market .label, .market .source { color: var(--accent); }
@@ -82,8 +82,8 @@
     .number { display: block; font-size: 66px; line-height: 1.06; font-weight: 700; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
     .source { display: inline-block; margin-top: 14px; font-size: 15px; font-weight: 600; }
     .market + .card h3:not(:first-of-type) { margin-top: 20px; }
-    .provider-list { margin: 24px 0 0; padding: 0; display: grid; gap: 8px; }
-    .provider-list > div { display: grid; grid-template-columns: 176px 1fr; gap: 24px; padding: 13px 20px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); font-size: 17px; }
+    .provider-list { margin: 32px 0 0; padding: 0; display: grid; gap: 8px; }
+    .provider-list > div { display: grid; grid-template-columns: 176px 1fr; gap: 24px; padding: 14px 24px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); font-size: 19px; }
     .provider-list dt { font-weight: 700; color: var(--deep); }
     .provider-list dd { margin: 0; }
     footer { margin-top: auto; padding-top: 12px; color: var(--muted); border-top: 1px solid var(--divider); font-size: 14px; }
@@ -104,8 +104,8 @@
     <div class="cover">
       <div>
         <p class="label">A voice-first clinic visit</p>
-        <h1 id="cover">Leave the clinic knowing what to do next.</h1>
-        <p class="intro">VisitEcho helps patients say what brought them in, explain the plan back in their own words, and replay clinician-confirmed instructions at home.</p>
+        <h1 id="cover">Leave the clinic with a plan you understand.</h1>
+        <p class="intro">Patients explain what brought them in, repeat the clinician’s instructions in their own words, and replay the confirmed plan at home.</p>
       </div>
       <aside class="hand-off" aria-label="The visit loop">
         <p class="label">The visit loop</p>
@@ -117,14 +117,14 @@
   <section class="slide" aria-labelledby="solution">
     <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Problem and solution</p></header>
     <div class="content">
-      <h2 id="solution">A missed instruction can leave with the patient.</h2>
-      <p class="intro">When patients and clinicians use different languages, a clinic can miss details during intake. At discharge, a written plan alone gives staff little chance to catch a misunderstanding before the patient goes home.</p>
+      <h2 id="solution">Catch misunderstandings before patients leave.</h2>
+      <p class="intro">When patients and clinicians speak different languages, symptoms can get lost during intake. Staff may only discover a misunderstood follow-up instruction after the patient goes home.</p>
       <div class="row three">
         <article class="card"><p class="label">Patient</p><h3>Capture and confirm</h3><p class="body">Speak or type an answer, check the words, and send them to clinic staff.</p></article>
         <article class="card"><p class="label">Clinician and staff</p><h3>Confirm and review</h3><p class="body">The clinician confirms the plan. The patient repeats it back and staff review unresolved answers.</p></article>
         <article class="card"><p class="label">Patient and caregiver</p><h3>Replay the plan</h3><p class="body">Play the instructions again at home, or share a private recap link the patient can revoke.</p></article>
       </div>
-      <p class="callout"><strong>Language scope.</strong> English, Hindi and Telugu are the prototype’s target languages. Live recognition and code-mixed speech quality still need verification.</p>
+      <p class="callout"><strong>Prototype languages</strong> · English, Hindi and Telugu. Live recognition and mixed-language speech still need validation.</p>
     </div>
     <footer><span>Multilingual outpatient visit workflow</span><span class="page-number">02 / 05</span></footer>
   </section>
@@ -135,13 +135,13 @@
       <p class="intro">Clinic owners and lead clinicians are the proposed buyers. Clinicians and front-desk or nursing staff run the workflow. Patients and caregivers use it in clinic and at home.</p>
       <div class="row two">
         <article class="card market">
-          <p class="label">National workforce context</p><strong class="number">1,535,155</strong>
-          <p class="body">Registrations in the Indian Medical Register, reported by India’s Ministry of Health and Family Welfare in July 2026.</p>
-          <a class="source" href="https://www.pib.gov.in/PressReleasePage.aspx?PRID=2288843&amp;lang=1&amp;reg=3">Government of India · PIB release 2288843 · 24 July 2026</a>
+          <p class="label">India’s Health Facility Registry</p><strong class="number">4,76,712</strong>
+          <p class="body">Registered health facilities as of 9 March 2026. This national total includes several facility types, including clinics.</p>
+          <a class="source" href="https://sansad.in/getFile/lsapps/loksabhaquestions/annex/187/AS308_3Qwpg5.pdf?source=lsapps">Ministry of Health and Family Welfare · Lok Sabha Q. 308</a>
         </article>
         <article class="card">
-          <h3>First reachable users</h3><p class="body">Independent outpatient clinics in Hyderabad with Telugu-speaking patients and a staff member available to review teach-back.</p>
-          <h3>Pilot target</h3><p class="body">Recruit 2 clinics and aim for 20 staff-led, synthetic visit runs per clinic. The national figure counts registered practitioners. The pilot target counts clinic sites and test visits.</p>
+          <h3>First users</h3><p class="body">Independent Hyderabad clinics serving Telugu-speaking patients, with staff available to review teach-back.</p>
+          <h3>96,000 visits a year at 100 clinics</h3><p class="body">Illustrative usage scenario based on 20 eligible visits per clinic per week for 48 weeks. The pilot will test that assumption.</p>
         </article>
       </div>
     </div>
@@ -150,13 +150,13 @@
   <section class="slide" aria-labelledby="dependencies">
     <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Voice and AI dependencies</p></header>
     <div class="content">
-      <h2 id="dependencies">The visit can continue when voice is unavailable.</h2>
+      <h2 id="dependencies">The visit can continue without voice.</h2>
       <dl class="provider-list">
-        <div><dt>Wispr Flow</dt><dd>Desktop dictation can enter text in <strong>Type instead</strong>. Live in-app capture needs approved Wispr Speech API access and a server key. That path remains unverified.</dd></div>
-        <div><dt>Sarvam AI</dt><dd>Configurable transcription alternative, plus translation and audio playback. If audio fails, the written plan stays readable. Staff handle language clarification if translation fails.</dd></div>
-        <div><dt>Optional Gemini</dt><dd>Helps extract intake fields. With Gemini disabled, local rules and patient-confirmed wording support staff review. The clinician supplies and approves all plan instructions.</dd></div>
+        <div><dt>Wispr Flow</dt><dd>Desktop dictation works in typed fields. In-app recognition uses the Speech API and requires an approved key. Patients can type if recognition is unavailable.</dd></div>
+        <div><dt>Sarvam AI</dt><dd>Provides alternate transcription, translation and audio. If these fail, the written plan stays visible and clinic staff can clarify instructions.</dd></div>
+        <div><dt>Gemini · optional</dt><dd>Supports simulated teach-back feedback and plan questions. Without it, local rules and staff review keep the flow moving. Clinicians approve all instructions.</dd></div>
       </dl>
-      <p class="callout"><strong>Failure and cost fallback.</strong> Keep typed intake and teach-back available. If provider cost per completed visit exceeds the pilot budget, disable paid voice or AI calls and keep the text workflow. The key-free local demo uses simulated speech.</p>
+      <p class="callout"><strong>Cost control</strong> · Track provider cost per completed visit. If it exceeds the pilot budget, disable paid calls and continue with typed intake, typed teach-back and written replay.</p>
     </div>
     <footer><span>Clinician-confirmed wording · Staff review for unresolved answers</span><span class="page-number">04 / 05</span></footer>
   </section>
@@ -164,13 +164,13 @@
     <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Launch and growth</p></header>
     <div class="content">
       <h2 id="launch">Prove the handoff in two clinics.</h2>
-      <p class="intro">Recruit a clinician and front-desk or nursing lead at each site. Start with a short walkthrough and use fictional visits to test the flow together.</p>
+      <p class="intro">Recruit a clinician and a staff lead at each site. Walk through one follow-up visit together, then run 20 fictional visits per clinic.</p>
       <div class="row three">
-        <article class="card"><p class="label">Recruit</p><h3>Reach clinic leads</h3><p class="body">Use direct outreach and clinician introductions in Hyderabad. Start with a common visit that ends with a follow-up instruction.</p></article>
-        <article class="card"><p class="label">Measure</p><h3>Observe the visit loop</h3><p class="body">Track completion, staff time, missed instructions routed to review, replay success, and provider cost per completed visit.</p></article>
-        <article class="card"><p class="label">Expand</p><h3>Grow through referrals</h3><p class="body">After a supervised pilot, ask participating clinicians for introductions to nearby practices and reuse the onboarding checklist.</p></article>
+        <article class="card"><p class="label">Recruit</p><h3>Reach clinic leads</h3><p class="body">Use direct outreach and clinician introductions in Hyderabad. Give staff a short demo with a familiar follow-up visit.</p></article>
+        <article class="card"><p class="label">Measure</p><h3>Track the handoff</h3><p class="body">Measure visits completed, staff time, teach-back answers sent for review, replay success and cost per visit.</p></article>
+        <article class="card"><p class="label">Expand</p><h3>Grow through referrals</h3><p class="body">Use what the pilot teaches us to refine onboarding. Ask participating clinicians to introduce nearby practices.</p></article>
       </div>
-      <p class="callout"><strong>Before live visits.</strong> Verify provider access and language quality, teach-back routing, and the clinic’s consent and data handling workflow.</p>
+      <p class="callout"><strong>Before live visits</strong> · Validate language quality, staff review routing, and the clinic’s consent and data handling workflow.</p>
     </div>
     <footer><span>Proposed pilot · Synthetic visits for the hackathon</span><span class="page-number">05 / 05</span></footer>
   </section>
