@@ -24,7 +24,7 @@ ENV PYTHONUNBUFFERED=1 \
     VISITECHO_STATIC_DIR=/app/dist
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends espeak-ng \
+    && apt-get install -y --no-install-recommends espeak-ng ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 visitecho \
     && useradd --uid 10001 --gid 10001 --no-create-home visitecho \

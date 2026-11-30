@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VisitEcho | Build for Bharat pitch deck</title>
+  <style>
+    @font-face {
+      font-family: 'Noto Sans';
+      src: url('https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Noto Sans';
+      src: url('https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-display: swap;
+    }
+    :root {
+      --canvas: #f6f8fa;
+      --surface: #fff;
+      --subtle: #f1f4f7;
+      --divider: #dde3ea;
+      --ink: #0f1b2d;
+      --muted: #5b6b7f;
+      --primary: #0e7490;
+      --deep: #155e75;
+      --selected: #ecfeff;
+      --accent: #a5f3fc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--subtle);
+      color: var(--ink);
+      font: 20px/1.5 'Noto Sans', 'Segoe UI', sans-serif;
+    }
+    main { display: grid; gap: 32px; padding: 32px 0; }
+    .slide {
+      width: 1280px;
+      height: 720px;
+      margin: auto;
+      padding: 48px 72px 40px;
+      background: var(--canvas);
+      display: flex;
+      flex-direction: column;
+      border-top: 8px solid var(--primary);
+    }
+    .slide > header, footer { display: flex; justify-content: space-between; align-items: center; }
+    .brand { display: inline-flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: -.02em; }
+    .mark { display: grid; width: 30px; height: 30px; gap: 3px; background: var(--deep); border-radius: 8px; padding: 6px; place-items: center; }
+    .mark i { height: 2px; border-radius: 4px; background: var(--accent); width: 100%; }
+    .mark i:first-child, .mark i:last-child { width: 65%; }
+    .section, .label { font-size: 14px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--deep); }
+    .section { margin: 0; }
+    .label { margin: 0 0 8px; }
+    .content { margin-top: 38px; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { letter-spacing: -.025em; }
+    h1 { font-size: 65px; line-height: 1.08; max-width: 620px; }
+    h2 { font-size: 45px; line-height: 1.15; }
+    h3 { font-size: 24px; line-height: 1.25; }
+    .intro { color: var(--muted); margin-top: 14px; max-width: 960px; }
+    .body { color: var(--muted); margin-top: 8px; font-size: 18px; }
+    .cover { display: grid; grid-template-columns: 1.45fr 1fr; align-items: center; gap: 48px; flex: 1; }
+    .cover .intro { max-width: 620px; font-size: 23px; }
+    .hand-off { background: var(--deep); color: var(--surface); border-radius: 12px; padding: 28px 32px; }
+    .hand-off .label { color: var(--accent); }
+    .hand-off ol { margin: 0; padding: 0; list-style: none; }
+    .hand-off li { padding: 13px 0; font-size: 27px; font-weight: 700; border-bottom: 1px solid #ffffff4d; }
+    .hand-off li:last-child { border-bottom: 0; padding-bottom: 0; }
+    .row { display: grid; gap: 16px; margin-top: 24px; }
+    .three { grid-template-columns: repeat(3, 1fr); }
+    .two { grid-template-columns: 1fr 1.1fr; }
+    .card { border: 1px solid var(--divider); background: var(--surface); border-radius: 12px; padding: 22px 24px; }
+    .callout { background: var(--selected); border: 1px solid var(--accent); border-radius: 12px; padding: 16px 24px; margin-top: 16px; font-size: 18px; }
+    .callout strong { color: var(--deep); }
+    .market { background: var(--deep); color: var(--surface); border-color: var(--deep); }
+    .market .label, .market .source { color: var(--accent); }
+    .market .body { color: var(--surface); }
+    .number { display: block; font-size: 66px; line-height: 1.06; font-weight: 700; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+    .source { display: inline-block; margin-top: 14px; font-size: 15px; font-weight: 600; }
+    .market + .card h3:not(:first-of-type) { margin-top: 20px; }
+    .provider-list { margin: 24px 0 0; padding: 0; display: grid; gap: 8px; }
+    .provider-list > div { display: grid; grid-template-columns: 176px 1fr; gap: 24px; padding: 13px 20px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface); font-size: 17px; }
+    .provider-list dt { font-weight: 700; color: var(--deep); }
+    .provider-list dd { margin: 0; }
+    footer { margin-top: auto; padding-top: 12px; color: var(--muted); border-top: 1px solid var(--divider); font-size: 14px; }
+    .page-number { font-variant-numeric: tabular-nums; }
+    @page { size: 1280px 720px; margin: 0; }
+    @media print {
+      body { background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      main { display: block; padding: 0; }
+      .slide { margin: 0; break-after: page; }
+      .slide:last-child { break-after: auto; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <section class="slide" aria-labelledby="cover">
+    <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Build for Bharat · Scaler × Wispr Flow</p></header>
+    <div class="cover">
+      <div>
+        <p class="label">A voice-first clinic visit</p>
+        <h1 id="cover">Leave the clinic knowing what to do next.</h1>
+        <p class="intro">VisitEcho helps patients say what brought them in, explain the plan back in their own words, and replay clinician-confirmed instructions at home.</p>
+      </div>
+      <aside class="hand-off" aria-label="The visit loop">
+        <p class="label">The visit loop</p>
+        <ol><li>Say it.</li><li>Say it back.</li><li>Hear it again.</li></ol>
+      </aside>
+    </div>
+    <footer><span>Hackathon prototype · November 2026</span><span class="page-number">01 / 05</span></footer>
+  </section>
+  <section class="slide" aria-labelledby="solution">
+    <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Problem and solution</p></header>
+    <div class="content">
+      <h2 id="solution">A missed instruction can leave with the patient.</h2>
+      <p class="intro">When patients and clinicians use different languages, a clinic can miss details during intake. At discharge, a written plan alone gives staff little chance to catch a misunderstanding before the patient goes home.</p>
+      <div class="row three">
+        <article class="card"><p class="label">Patient</p><h3>Capture and confirm</h3><p class="body">Speak or type an answer, check the words, and send them to clinic staff.</p></article>
+        <article class="card"><p class="label">Clinician and staff</p><h3>Confirm and review</h3><p class="body">The clinician confirms the plan. The patient repeats it back and staff review unresolved answers.</p></article>
+        <article class="card"><p class="label">Patient and caregiver</p><h3>Replay the plan</h3><p class="body">Play the instructions again at home, or share a private recap link the patient can revoke.</p></article>
+      </div>
+      <p class="callout"><strong>Language scope.</strong> English, Hindi and Telugu are the prototype’s target languages. Live recognition and code-mixed speech quality still need verification.</p>
+    </div>
+    <footer><span>Multilingual outpatient visit workflow</span><span class="page-number">02 / 05</span></footer>
+  </section>
+  <section class="slide" aria-labelledby="users">
+    <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Users and market</p></header>
+    <div class="content">
+      <h2 id="users">Start with multilingual outpatient clinics.</h2>
+      <p class="intro">Clinic owners and lead clinicians are the proposed buyers. Clinicians and front-desk or nursing staff run the workflow. Patients and caregivers use it in clinic and at home.</p>
+      <div class="row two">
+        <article class="card market">
+          <p class="label">National workforce context</p><strong class="number">1,535,155</strong>
+          <p class="body">Registrations in the Indian Medical Register, reported by India’s Ministry of Health and Family Welfare in July 2026.</p>
+          <a class="source" href="https://www.pib.gov.in/PressReleasePage.aspx?PRID=2288843&amp;lang=1&amp;reg=3">Government of India · PIB release 2288843 · 24 July 2026</a>
+        </article>
+        <article class="card">
+          <h3>First reachable users</h3><p class="body">Independent outpatient clinics in Hyderabad with Telugu-speaking patients and a staff member available to review teach-back.</p>
+          <h3>Pilot target</h3><p class="body">Recruit 2 clinics and aim for 20 staff-led, synthetic visit runs per clinic. The national figure counts registered practitioners. The pilot target counts clinic sites and test visits.</p>
+        </article>
+      </div>
+    </div>
+    <footer><span>Hyderabad is the proposed starting market</span><span class="page-number">03 / 05</span></footer>
+  </section>
+  <section class="slide" aria-labelledby="dependencies">
+    <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Voice and AI dependencies</p></header>
+    <div class="content">
+      <h2 id="dependencies">The visit can continue when voice is unavailable.</h2>
+      <dl class="provider-list">
+        <div><dt>Wispr Flow</dt><dd>Desktop dictation can enter text in <strong>Type instead</strong>. Live in-app capture needs approved Wispr Speech API access and a server key. That path remains unverified.</dd></div>
+        <div><dt>Sarvam AI</dt><dd>Configurable transcription alternative, plus translation and audio playback. If audio fails, the written plan stays readable. Staff handle language clarification if translation fails.</dd></div>
+        <div><dt>Optional Gemini</dt><dd>Helps extract intake fields. With Gemini disabled, local rules and patient-confirmed wording support staff review. The clinician supplies and approves all plan instructions.</dd></div>
+      </dl>
+      <p class="callout"><strong>Failure and cost fallback.</strong> Keep typed intake and teach-back available. If provider cost per completed visit exceeds the pilot budget, disable paid voice or AI calls and keep the text workflow. The key-free local demo uses simulated speech.</p>
+    </div>
+    <footer><span>Clinician-confirmed wording · Staff review for unresolved answers</span><span class="page-number">04 / 05</span></footer>
+  </section>
+  <section class="slide" aria-labelledby="launch">
+    <header><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>VisitEcho</div><p class="section">Launch and growth</p></header>
+    <div class="content">
+      <h2 id="launch">Prove the handoff in two clinics.</h2>
+      <p class="intro">Recruit a clinician and front-desk or nursing lead at each site. Start with a short walkthrough and use fictional visits to test the flow together.</p>
+      <div class="row three">
+        <article class="card"><p class="label">Recruit</p><h3>Reach clinic leads</h3><p class="body">Use direct outreach and clinician introductions in Hyderabad. Start with a common visit that ends with a follow-up instruction.</p></article>
+        <article class="card"><p class="label">Measure</p><h3>Observe the visit loop</h3><p class="body">Track completion, staff time, missed instructions routed to review, replay success, and provider cost per completed visit.</p></article>
+        <article class="card"><p class="label">Expand</p><h3>Grow through referrals</h3><p class="body">After a supervised pilot, ask participating clinicians for introductions to nearby practices and reuse the onboarding checklist.</p></article>
+      </div>
+      <p class="callout"><strong>Before live visits.</strong> Verify provider access and language quality, teach-back routing, and the clinic’s consent and data handling workflow.</p>
+    </div>
+    <footer><span>Proposed pilot · Synthetic visits for the hackathon</span><span class="page-number">05 / 05</span></footer>
+  </section>
+</main>
+</body>
+</html>

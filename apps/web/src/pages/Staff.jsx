@@ -106,6 +106,7 @@ function PlanEditor({ visit, run, busy, canConfirm }) {
 function VisitDetail({ visit, run, busy, error, canConfirm, onBack, onReturning }) {
   const [reason, setReason] = useState('')
   const [replacement, setReplacement] = useState('')
+  const summarySlots = Object.entries(visit.doctor_summary?.slots || {})
   return <article className="panel visit-detail" aria-label="Visit details">
     <div className="detail-top">
       <Button className="button subtle back-to-queue" icon={ArrowLeft} onClick={onBack}>Back to queue</Button>
@@ -116,8 +117,16 @@ function VisitDetail({ visit, run, busy, error, canConfirm, onBack, onReturning 
     {visit.alert && visit.alert.status !== 'resolved' && <section className="detail-section urgent-section"><div className="detail-heading"><div><h3><CircleAlert size={19} /> Nurse review required</h3><p>{visit.alert.reason}</p></div></div>
       <div className="actions">{visit.alert.status !== 'acknowledged' && <Button disabled={busy} onClick={() => run('/handoff', { action: 'acknowledge' })}>Acknowledge</Button>}<Button disabled={busy} onClick={() => run('/handoff', { action: 'resume' })}>Resume intake</Button><Button variant="danger" disabled={busy} onClick={() => run('/handoff', { action: 'consult' })}>Move to consultation</Button></div></section>}
     <section className="detail-section">
-      <div className="detail-heading"><div><h3>Patient-reported intake</h3><p>{visit.doctor_summary?.disclaimer || 'Patient-reported information, not a diagnosis.'}</p></div>{!!visit.doctor_summary?.uncertain_fields?.length && <span className="badge status-review">Uncertain: {visit.doctor_summary.uncertain_fields.join(', ')}</span>}</div>
-      {visit.intake?.length ? <dl className="intake-list">{visit.intake.map((item, i) => <div key={item.prompt + i}><dt>{String(item.prompt).replaceAll('_', ' ')}</dt><dd lang={item.language}><strong>{item.text}</strong>{item.transcript && <span>{item.source === 'verbatim' ? 'Verbatim transcript' : 'Speech service transcript'} · {item.transcript}</span>}{item.translation && <span>Translation · {item.translation}</span>}{item.speaker === 'caregiver' && <span>Answered by caregiver</span>}</dd></div>)}</dl> : <p className="muted">No intake answers yet.</p>}
+      <div><h3>Patient-reported intake</h3><p>{visit.doctor_summary?.disclaimer || 'Patient-reported information, not a diagnosis.'}</p></div>
+      {summarySlots.length ? <dl className="intake-list">{summarySlots.map(([field, slot]) => <div key={field}>
+        <dt>{slot.label}</dt>
+        <dd><strong lang={slot.language}>{slot.text}</strong>
+          {slot.uncertain && <span>Needs confirmation</span>}
+          {slot.transcript && <span>{slot.source === 'verbatim' ? 'Verbatim transcript' : 'Speech service transcript'} · <span className="inline-text" lang={slot.language}>{slot.transcript}</span></span>}
+          {slot.translation && <span lang="en">{slot.translation_scope === 'answer' ? 'Full answer translation' : 'Translation'} · {slot.translation}</span>}
+          {visit.assisted && slot.speaker && <span>{slot.speaker === 'caregiver' ? 'Answered by caregiver' : 'Answered by patient'}</span>}
+        </dd>
+      </div>)}</dl> : <p className="muted">No intake answers yet.</p>}
     </section>
     {visit.staff_question && <section className="detail-section"><h3>Patient question</h3><p>{visit.staff_question.text}</p><div className="actions"><Button disabled={busy} onClick={() => run('/resolve', { target: 'question', reason: 'Addressed by clinic staff.', version: visit.plan?.version })}>Mark question addressed</Button></div></section>}
     {visit.consent && !['intake', 'urgent'].includes(visit.status) && <PlanEditor visit={visit} run={run} busy={busy} canConfirm={canConfirm} />}
@@ -126,7 +135,8 @@ function VisitDetail({ visit, run, busy, error, canConfirm, onBack, onReturning 
       {visit.teach_back?.results?.length ? <div className="answers">{visit.teach_back.results.map((item, i) => <div className="answer" key={item.item_id + i}>
         <strong>{visit.plan.items.find(instruction => instruction.id === item.item_id)?.title || 'Instruction'}</strong>
         <span className="badge">{String(item.status).replaceAll('_', ' ')}</span>
-        <p>“{item.quote}”</p><span className="help">{item.reason}</span>
+        <p lang={item.language}>“{item.quote}”</p><span className="help">{item.reason}</span>
+        {visit.assisted && <p className="help">{item.speaker === 'caregiver' ? 'Answered by caregiver' : 'Answered by patient'}</p>}
       </div>)}</div> : <p className="muted">No teach-back answers yet.</p>}
       {visit.status === 'review' && <form className="form review-form" onSubmit={async event => { event.preventDefault(); if (await run('/resolve', { reason, outcome: 'manual', version: visit.plan.version })) setReason('') }}>
         <label>Resolution or corrected response<textarea value={reason} onChange={event => setReason(event.target.value)} required rows="2" /></label>
@@ -152,6 +162,11 @@ function Workspace({ config, session, onSignOut }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [inviteError, setInviteError] = useState('')
+  const [lookupOpen, setLookupOpen] = useState(false)
+  const [lookupReference, setLookupReference] = useState('')
+  const [lookupResult, setLookupResult] = useState(undefined)
+  const [lookupError, setLookupError] = useState('')
+  const [lookingUp, setLookingUp] = useState(false)
   const queue = useSnapshot('/staff/visits', { token: session.token, interval: 2000 })
   const detail = useSnapshot(selected ? '/staff/visits/' + selected : null, { token: session.token, interval: 2000 })
   const selectedRow = useRef(null)
@@ -169,6 +184,27 @@ function Workspace({ config, session, onSignOut }) {
     setInvitation('')
     setInviteError('')
     setOpen(true)
+  }
+
+  function selectVisit(id) {
+    queueScroll.current = queueRef.current.scrollTop
+    setError('')
+    setSelected(id)
+  }
+
+  async function findReturningVisit(event) {
+    event.preventDefault()
+    setLookingUp(true)
+    setLookupError('')
+    setLookupResult(undefined)
+    try {
+      const result = await api('/staff/patients?reference=' + encodeURIComponent(lookupReference.trim()), { token: session.token })
+      setLookupResult(result.patients[0] || null)
+    } catch (problem) {
+      setLookupError(message(problem))
+    } finally {
+      setLookingUp(false)
+    }
   }
 
   async function create(event) {
@@ -209,14 +245,14 @@ function Workspace({ config, session, onSignOut }) {
       <div className="queue-summary" aria-label="Queue overview"><span><Users size={17} /> <strong>{visits.length}</strong> visits</span><span><CircleAlert size={17} /> <strong>{urgentCount}</strong> urgent</span><span><CalendarClock size={17} /> <strong>{visits.filter(visit => visit.status === 'review').length}</strong> teach-back reviews</span></div>
       <div className={'workspace-grid ' + (selected ? 'show-detail' : '')}>
         <section className="panel queue-panel" aria-label="Visit queue">
-          <div className="queue-head"><h2>Visits</h2><label className="queue-filter"><ListFilter size={17} /><input aria-label="Filter visits" placeholder="Find a visit" value={filter} onChange={event => setFilter(event.target.value)} /></label></div>
+          <div className="queue-head"><h2>Visits</h2><label className="queue-filter"><ListFilter size={17} /><input aria-label="Filter visits" placeholder="Find a visit" value={filter} onChange={event => setFilter(event.target.value)} /></label><Button onClick={() => setLookupOpen(true)}>Find a returning patient</Button></div>
           <span className="sr-only" role="status">{urgentCount ? urgentCount + ' visits need urgent nurse review.' : ''}</span>
           {queue.error && <div className="queue-warning"><Feedback error>{queue.data ? 'Queue updates paused. Last update: ' + queue.lastUpdated?.toLocaleTimeString() : message(queue.error)}</Feedback><Button onClick={queue.refresh}>Retry queue</Button></div>}
           {!queue.data && !queue.error && <Loading>Loading visits…</Loading>}
           {queue.data && !visits.length && <div className="blank"><span className="panel-icon"><Users size={22} /></span><h3>No visits in the queue</h3><Button variant="primary" icon={Plus} onClick={() => newInvitation()}>Create visit link</Button></div>}
           {!!visits.length && !filtered.length && <div className="blank"><p>No visits match this search.</p><Button onClick={() => setFilter('')}>Clear filter</Button></div>}
           <ul className="queue-rows" ref={queueRef}>{filtered.map(visit => <li key={visit.id}>
-            <button ref={visit.id === selected ? selectedRow : null} type="button" data-visit-id={visit.id} className={'queue-row ' + (visit.id === selected ? 'selected' : '')} onClick={() => { queueScroll.current = queueRef.current.scrollTop; setError(''); setSelected(visit.id) }} aria-current={visit.id === selected || undefined}>
+            <button ref={visit.id === selected ? selectedRow : null} type="button" data-visit-id={visit.id} className={'queue-row ' + (visit.id === selected ? 'selected' : '')} onClick={() => selectVisit(visit.id)} aria-current={visit.id === selected || undefined}>
               <span><strong>{visit.name || 'Clinic visit'}</strong><small>Visit {visit.reference}</small></span><Status value={visit.status} /><ChevronRight size={16} />
             </button>
           </li>)}</ul>
@@ -233,6 +269,15 @@ function Workspace({ config, session, onSignOut }) {
         </div>
       </div>
     </main>
+    <Dialog open={lookupOpen} onClose={() => setLookupOpen(false)} title="Find a returning patient">
+      <form className="form" onSubmit={findReturningVisit}>
+        <label>Previous visit reference<input value={lookupReference} placeholder="VE-…" maxLength={32} required disabled={lookingUp} onChange={event => { setLookupReference(event.target.value); setLookupResult(undefined); setLookupError('') }} /></label>
+        <button className="button primary" disabled={lookingUp || !lookupReference.trim()}>{lookingUp ? 'Searching…' : 'Find visit'}</button>
+      </form>
+      <Feedback error>{lookupError}</Feedback>
+      {lookupResult === null && <Feedback>No visit matches this reference.</Feedback>}
+      {lookupResult && <div className="actions"><Button onClick={() => { setLookupOpen(false); selectVisit(lookupResult.id) }}>Open visit {lookupResult.reference}</Button></div>}
+    </Dialog>
     <Dialog open={open} onClose={() => setOpen(false)} title={invitation ? 'Visit link ready' : 'Create a visit link'}>
       {invitation ? <><p className="muted">Give this private link to the patient to open on their device.</p><CopyLink url={invitation} /><Button onClick={() => setOpen(false)}>Done</Button></> : <form className="form" onSubmit={create}><p className="muted">The visit record is created after the invitation is accepted.</p><label className="check"><input type="checkbox" checked={assisted} onChange={event => setAssisted(event.target.checked)} /> Staff authorized caregiver assistance</label><Feedback error>{inviteError}</Feedback><button className="button primary" disabled={busy}>{busy ? 'Creating…' : 'Create link'} <ArrowRight size={18} /></button></form>}
     </Dialog>

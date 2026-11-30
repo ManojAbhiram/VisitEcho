@@ -28,6 +28,11 @@ CONSENT = (
 )
 URGENT = ('Please tell the nurse now.', 'कृपया अभी नर्स को बताएं।', 'దయచేసి ఇప్పుడే నర్సుకు చెప్పండి.')
 CONTACT = ('Please contact the clinic about this question.', 'इस सवाल के बारे में कृपया क्लिनिक से संपर्क करें।', 'ఈ ప్రశ్న గురించి దయచేసి క్లినిక్‌ను సంప్రదించండి.')
+REPEAT = (
+    'Listen to or read this clinic instruction again, then repeat it in your own words.',
+    'क्लिनिक के इस निर्देश को फिर से सुनें या पढ़ें, फिर इसे अपने शब्दों में दोहराएँ।',
+    'క్లినిక్ ఇచ్చిన ఈ సూచనను మళ్లీ వినండి లేదా చదవండి. తర్వాత మీ మాటల్లో చెప్పండి.',
+)
 FIXTURE_ANSWERS = dict(zip(PROMPTS, ('A mild cough', 'Three days', 'Mild', 'No other symptoms', 'None', 'None', 'None')))
 FIXTURE_TRANSLATIONS = {
     'నాకు మూడు రోజులుగా mild cough ఉంది': 'I have had a mild cough for three days.',
@@ -163,12 +168,38 @@ def priority(visit):
     return {'urgent': 0, 'review': 1}.get(status(visit), 2)
 
 
+def intake_slot_sources(visit):
+    """Read grounded intake evidence or direct answers saved before slot evidence was introduced."""
+    sources = {}
+    for turn, answer in enumerate(visit.get('intake', []), start=1):
+        prompt = answer.get('prompt')
+        original = answer.get('text', '')
+        evidence = answer.get('slot_evidence', {prompt: original})
+        direct = evidence.get(prompt)
+        if prompt in PROMPTS and (answer.get('uncertain') or not direct or direct not in original):
+            sources[prompt] = (turn, answer, original, True)
+        for slot, quote in evidence.items():
+            if slot in PROMPTS and isinstance(quote, str) and quote.strip() and quote in original:
+                if slot == prompt:
+                    if not answer.get('uncertain'):
+                        sources[slot] = (turn, answer, quote, False)
+                else:
+                    previous = sources.get(slot)
+                    conflicting = bool(previous and (previous[3] or normalized(previous[2]) != normalized(quote)))
+                    sources[slot] = (turn, answer, quote, conflicting)
+    return sources
+
+
+def missing_intake_fields(visit):
+    sources = intake_slot_sources(visit)
+    return [key for key in PROMPTS if key not in sources or sources[key][3]]
+
+
 def current_prompt(visit):
     if visit['phase'] != 'intake' or visit['questions_used'] >= 8:
         return None
-    answered = {answer['prompt'] for answer in visit['intake'] if not answer['uncertain']}
     counts = {key: sum(answer['prompt'] == key for answer in visit['intake']) for key in PROMPTS}
-    remaining = [key for key in PROMPTS if key not in answered]
+    remaining = missing_intake_fields(visit)
     if not remaining:
         return None
     key = min(remaining, key=counts.get)
@@ -237,32 +268,92 @@ def urgent_match(text):
 
 
 def ambiguous(text):
-    return normalized(text) in {'unsure', 'not sure', 'i don t know', 'don t know', 'maybe', 'पता नहीं', 'తెలియదు'}
+    words = normalized(text)
+    return bool(re.search(
+        r'(?<!\S)(?:unsure|not sure|don t know|do not know|can t remember|cannot remember|'
+        r'maybe|perhaps|possibly|i think|पता नहीं|शायद|తెలియదు|బహుశా)(?!\S)', words,
+    ))
+
+
+def _teach_back_words(value):
+    # Keep internal punctuation, including decimals, fractions, and ranges.
+    words = ' '.join(unicodedata.normalize('NFC', value).casefold().split()).rstrip('.!?।')
+    words = re.sub(r'^i (?:will |am going to )', '', words)
+    aliases = (
+        (r'\bpills?\b', lambda match: 'tablets' if match[0] == 'pills' else 'tablet'),
+        (r'\btwo(?= tablets?\b)', '2'), (r'\bone(?= tablets?\b)', '1'),
+        (r'\btwice a day\b', 'twice daily'), (r'\bonce a day\b', 'once daily'),
+        (r'\bafter (?:eating|food)\b', 'after meals'),
+        (r'^come back\b', 'return'), (r'\b(\d{1,2}) in the morning\b', r'\1 am'),
+        (r'\b(\d{1,2}) a\.m\.?', r'\1 am'), (r'\b(\d{1,2}) p\.m\.?', r'\1 pm'),
+        (r'\b(?:my|your) visit card\b', 'visit card'),
+    )
+    for pattern, replacement in aliases:
+        words = re.sub(pattern, replacement, words)
+    return words
+
+
+def _partial_teach_back(item, quote):
+    confirmed = _teach_back_words(item['text'])
+    details = [_teach_back_words(item.get(key, '')) for key in ('dose', 'timing', 'follow_up')]
+    details.extend(re.findall(
+        r'\b(?:once daily|twice daily|before meals|after meals|monday|tuesday|wednesday|thursday|'
+        r'friday|saturday|sunday|\d{1,2}(?::\d{2})? [ap]m|visit card)\b', confirmed,
+    ))
+    return any(detail and re.search(r'(?<!\w)' + re.escape(detail) + r'(?!\w)', quote) for detail in details)
 
 
 def assess(item, text, mode):
-    quote = normalized(text)
-    exact = normalized(item['text'])
     if ambiguous(text):
         return 'uncertain', 'The patient was unsure about the confirmed instruction.'
-    if mode == 'fixture' and quote == exact:
+    if mode != 'fixture':
+        return 'uncertain', 'Ask clinic staff to verify this response.'
+    quote = _teach_back_words(text)
+    exact = _teach_back_words(item['text'])
+    details = [_teach_back_words(item.get(key, '')) for key in ('dose', 'timing', 'follow_up')]
+    if quote and quote == exact and all(not detail or re.search(r'(?<!\w)' + re.escape(detail) + r'(?!\w)', quote) for detail in details):
         return 'understood', 'The answer matches the confirmed instruction.'
-    facts = [normalized(item[key]) for key in ('dose', 'timing', 'follow_up') if item[key]]
-    if any(set(fact.split()) & set(quote.split()) for fact in facts):
-        return 'partial', 'Review the exact dose, timing, or follow-up wording.'
-    if mode != 'fixture' or not quote:
+    if _partial_teach_back(item, quote):
+        return 'partial', 'Some confirmed details were present. Review the complete instruction.'
+    if not quote:
         return 'uncertain', 'Ask clinic staff to verify this response.'
     return 'missed', 'The answer did not contain the confirmed instruction.'
 
 
-def question_item(plan, text):
-    compact = normalized(text)
-    query = set(compact.split())
-    question_words = {'what', 'when', 'where', 'is', 'my', 'the', 'about', 'plan', 'confirm', 'remind', 'me', 'please', 'did', 'say'}
+_FOLLOW_UP_QUESTION = re.compile(
+    r'(?:when (?:am i due back|(?:do|should) i (?:return|come back))|'
+    r'what (?:day|time) (?:is (?:my|the) (?:follow up|appointment)|should i (?:return|come back))|'
+    r'मुझे कब वापस आना है|నేను ఎప్పుడు తిరిగి రావాలి)'
+)
+
+
+def question_candidates(plan, text):
+    """Only accept grounded references in complete replay question forms."""
+    query = normalized(text)
+    if re.match(r'^(?:can|could|should|may|must|do) (?:i|we)\b', query):
+        return []
+    candidates = []
     for item in plan['items']:
-        if compact in {normalized(item['id']), normalized(item['title']), normalized(item['text'])}:
-            return item
-        words = set(normalized(item['title']).split())
-        if words and words.issubset(query) and query - words <= question_words:
-            return item
-    return None
+        title = normalized(item.get('title', ''))
+        references = {normalized(item['id']), title, normalized(item['text'])} - {''}
+        if query in references:
+            candidates.append(item)
+        elif _FOLLOW_UP_QUESTION.fullmatch(query) and (item.get('follow_up') or title in {'follow up', 'return visit', 'appointment'}):
+            candidates.append(item)
+        elif title and _named_replay_question(item, query, title):
+            candidates.append(item)
+    return candidates
+
+
+def _named_replay_question(item, query, title):
+    target = re.escape(title)
+    if re.fullmatch(rf'(?:what is (?:my|the)|(?:please )?remind me (?:of|about)|replay) {target}', query):
+        return True
+    if item.get('dose') and re.fullmatch(rf'what dose of {target} did (?:the clinic|my doctor) say', query):
+        return True
+    return bool(item.get('timing') and re.fullmatch(rf'when did (?:the clinic|my doctor) say to take {target}', query))
+
+
+def question_item(plan, text):
+    candidates = question_candidates(plan, text)
+    return candidates[0] if len(candidates) == 1 else None

@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.core import domain as d
 from app.services.speech import Speech
 
 
@@ -44,6 +45,23 @@ def invite(client, headers):
     return visit, f"/api/patient/{visit['patient_token']}"
 
 
+def test_returning_visit_lookup_is_staff_only_and_finds_accepted_reference(client):
+    headers = staff(client)
+    invitation, patient = invite(client, headers)
+    query = {'reference': invitation['reference'].lower()}
+    endpoint = '/api/staff/patients'
+    assert client.get(endpoint, params=query).status_code == 401
+    assert client.get(endpoint, params=query, headers=headers).json() == {'patients': []}
+    send(client, patient + '/consent', {'action': 'accept'})
+    results = client.get(endpoint, params=query, headers=headers).json()['patients']
+    assert len(results) == 1
+    assert results[0]['id'] == invitation['id']
+    assert results[0]['reference'] == invitation['reference']
+    assert 'patient_token' not in results[0] and 'intake' not in results[0]
+    send(client, patient + '/delete', {'confirm': True})
+    assert client.get(endpoint, params=query, headers=headers).json() == {'patients': []}
+
+
 def send(client, url, payload=None, headers=None):
     result = client.post(url, json=payload or {}, headers=headers)
     assert result.status_code == 200, result.text
@@ -55,11 +73,33 @@ def plan_ready_for_teach_back(client, headers, assisted=False):
     patient = f"/api/patient/{invitation['patient_token']}"
     visit_url = f"/api/staff/visits/{invitation['id']}"
     send(client, patient + '/consent', {'action': 'accept', 'person': 'caregiver' if assisted else 'patient'})
-    for text in ('A mild cough', 'Three days', 'Mild', 'No other symptoms', 'None', 'None', 'None'):
-        send(client, patient + '/intake', {'text': text})
+    finish_intake(client, patient)
     items = [{'title': 'Follow-up', 'source': 'Visit scheduling note', 'text': 'Return Thursday at 9 AM.', 'timing': 'Thursday at 9 AM', 'critical': True}]
     draft = send(client, visit_url + '/plan', {'action': 'save', 'items': items}, headers)['draft']
     return patient, visit_url, draft['version']
+
+
+def finish_intake(client, patient):
+    visit = client.get(patient).json()
+    for _ in range(8):
+        if not visit['prompt']:
+            break
+        field = visit['prompt']['id']
+        visit = send(client, patient + '/intake', {'text': d.FIXTURE_ANSWERS[field], 'prompt': field})
+    assert visit['status'] == 'consult'
+    return visit
+
+
+def test_combined_answer_skips_grounded_fields_and_lists_source(client):
+    headers = staff(client)
+    invitation, patient = invite(client, headers)
+    send(client, patient + '/consent', {'action': 'accept'})
+    visit = send(client, patient + '/intake', {'text': 'I have a mild cough for 3 days', 'prompt': 'complaint'})
+    assert visit['prompt']['id'] == 'symptoms'
+    assert 'duration' not in visit['missing_fields'] and 'severity' not in visit['missing_fields']
+    detail = client.get('/api/staff/visits/' + invitation['id'], headers=headers).json()
+    assert detail['doctor_summary']['slots']['duration']['text'] == '3 days'
+    assert detail['doctor_summary']['slots']['severity']['text'] == 'mild'
 
 
 def test_consent_is_atomic_and_stale_decline_is_harmless(client):
@@ -116,8 +156,7 @@ def test_plan_review_share_version_and_delete(client):
     invitation, patient = invite(client, headers)
     send(client, patient + '/consent', {'action': 'accept'})
     visit_url = '/api/staff/visits/' + invitation['id']
-    for text in ('A mild cough', 'Three days', 'Mild', 'No other symptoms', 'None', 'None', 'None'):
-        visit = send(client, patient + '/intake', {'text': text})
+    visit = finish_intake(client, patient)
     assert visit['status'] == 'consult'
     items = [{'title': 'Follow-up', 'text': 'Return Thursday at 9 AM.', 'timing': 'Thursday at 9 AM', 'critical': True}]
     draft = send(client, visit_url + '/plan', {'action': 'save', 'items': items}, headers)['draft']
@@ -250,11 +289,71 @@ def test_persisted_audio_range_authorization_and_revocation_across_restart(db_pa
         assert client.get(f'/api/patient/{replacement}/audio/{version}').status_code == 200
 
 
+@pytest.mark.parametrize('state', ('expired', 'revoked', 'superseded', 'deleted'))
+def test_caregiver_unavailable_states_are_indistinguishable(client, monkeypatch, state):
+    headers = staff(client)
+    patient, visit_url, version = plan_ready_for_teach_back(client, headers)
+    send(client, visit_url + '/plan', {'action': 'confirm', 'version': version}, headers)
+    send(client, patient + '/teach-back', {'text': 'Return Thursday at 9 AM.', 'version': version})
+    share = send(client, patient + '/share', {'action': 'create'})['share']
+    recap = '/api' + share['url']
+    audio = '/api/caregiver/' + share['url'].rsplit('/', 1)[-1] + '/audio/' + str(version)
+    assert client.get(recap).status_code == 200
+    if state == 'expired':
+        future = d.timestamp(days=8)
+        monkeypatch.setattr(d, 'timestamp', lambda **_offset: future)
+    elif state == 'revoked':
+        send(client, patient + '/share', {'action': 'revoke'})
+    elif state == 'superseded':
+        draft = send(client, visit_url + '/plan', {'action': 'save', 'items': [{'title': 'Follow-up', 'text': 'Return Friday at 9 AM.'}]}, headers)['draft']
+        send(client, visit_url + '/plan', {'action': 'confirm', 'version': draft['version']}, headers)
+    else:
+        send(client, patient + '/delete', {'confirm': True})
+    for endpoint in (recap, audio):
+        unavailable = client.get(endpoint)
+        assert unavailable.status_code == 404
+        assert unavailable.json() == {
+            'status': 404, 'type': 'access-unavailable', 'detail': 'This link or visit is unavailable.',
+            'next_action': 'Contact the clinic for a current link.',
+        }
+
+
 def test_invalid_hosted_configuration_is_rejected(db_path):
     with pytest.raises(ValueError, match='disables fixture'):
         create_app(db_path=db_path, mode='hosted', speech_mode='fixture', password='password with length')
     with pytest.raises(ValueError, match='unique staff password'):
         create_app(db_path=db_path, mode='hosted', speech_mode='disabled', password='visitecho-local')
+
+
+def test_hosted_config_does_not_advertise_fixture_speech(db_path, monkeypatch):
+    monkeypatch.setenv('VISITECHO_NURSE_PASSWORD', 'synthetic separate nurse password')
+    app = create_app(db_path=db_path, mode='hosted', speech_mode='disabled', password='synthetic staff password')
+    with TestClient(app) as client:
+        config = client.get('/api/config').json()
+        assert config['mode'] == 'hosted' and config['simulated_speech'] is False
+        assert client.post('/api/staff/login', json={'password': 'synthetic separate nurse password'}).json()['staff']['role'] == 'nurse'
+
+
+@pytest.mark.parametrize('transcript', (
+    'I cannot breathe', 'I have chest pain', 'Heavy bleeding', 'They passed out', 'Their face is drooping: face drooping',
+    'सांस लेने में दिक्कत है', 'सीने में दर्द है', 'ఊపిరి ఆడటం లేదు', 'ఛాతి నొప్పి ఉంది', 'రక్తస్రావం ఆగడం లేదు',
+))
+def test_urgent_transcripts_enter_the_staff_queue(db_path, transcript):
+    class RecordedTurn:
+        def transcribe(self, *_args):
+            return transcript, None
+
+    with TestClient(create_app(db_path=db_path, speech_mode='fixture', adapter=RecordedTurn())) as client:
+        headers = staff(client)
+        _, routine = invite(client, headers)
+        send(client, routine + '/consent', {'action': 'accept'})
+        invitation, patient = invite(client, headers)
+        send(client, patient + '/consent', {'action': 'accept'})
+        start = monotonic()
+        capture = client.post(patient + '/speech', data={'purpose': 'intake'})
+        assert capture.json()['visit']['status'] == 'urgent'
+        assert client.get('/api/staff/visits', headers=headers).json()['visits'][0]['id'] == invitation['id']
+        assert monotonic() - start < 5
 
 
 def test_wispr_flow_adapter_and_verbatim_preservation(monkeypatch):
@@ -268,7 +367,11 @@ def test_wispr_flow_adapter_and_verbatim_preservation(monkeypatch):
     monkeypatch.setattr('app.services.speech.httpx.post', lambda *args, **kwargs: FakeResp())
     adapter = Speech('real', '', wispr_key='test-wispr-key', provider='wispr')
     assert adapter.active_stt_provider == 'wispr'
-    transcript, lang = adapter.transcribe(b'RIFF\x00\x00\x00\x00WAVE', 'audio/wav', None, {'language': 'en'})
+    wav = BytesIO()
+    with wave.open(wav, 'wb') as recording:
+        recording.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        recording.writeframes(b'\x00\x00' * 160)
+    transcript, lang = adapter.transcribe(wav.getvalue(), 'audio/wav', None, {'language': 'en'})
     assert transcript == 'uh I have mild cough for 3 days'
     assert lang == 'en'
 
@@ -285,6 +388,7 @@ def test_websocket_speech_stream_and_clinical_ai(client):
         ws.send_bytes(b'\x1a\x45\xdf\xa3' + b'\x00' * 16)
         partial = ws.receive_json()
         assert partial['type'] == 'partial' and partial['bytes_received'] > 0
+        assert partial['text'] == 'A mild cough'
         ws.send_json({'type': 'stop'})
         final = ws.receive_json()
         assert final['type'] == 'final' and final['captured'] is True and final['speech_id']
@@ -315,3 +419,36 @@ def test_stream_empty_fixture_matches_upload(client):
         result = ws.receive_json()
     assert result['type'] == 'final'
     assert result['captured'] is False
+
+
+def test_wispr_stream_routes_partials_and_final_without_exposing_consent(db_path):
+    class LiveFixture:
+        active_stt_provider = 'wispr'
+
+        async def stream_wispr(self, _media_type, reference, chunks, partial):
+            text = 'I agree' if reference['purpose'] == 'consent' else 'I have a mild cough'
+            assert await chunks.get() is not None
+            await partial(text, 'en')
+            assert await chunks.get() is None
+            return text, 'en', 'wispr', True
+
+    app = create_app(db_path=db_path, speech_mode='real', adapter=LiveFixture())
+    with TestClient(app) as client:
+        _, patient = invite(client, staff(client))
+        for purpose in ('consent', 'intake'):
+            with client.websocket_connect(f'{patient}/speech/stream') as ws:
+                ws.send_json({'type': 'start', 'purpose': purpose, 'language': 'en'})
+                ws.send_bytes(b'\x1a\x45\xdf\xa3' + b'\x00' * 16)
+                assert 'text' not in ws.receive_json()  # byte count only
+                if purpose == 'intake':
+                    assert ws.receive_json() == {'type': 'partial', 'text': 'I have a mild cough', 'language': 'en'}
+                ws.send_json({'type': 'stop'})
+                final = ws.receive_json()
+                assert final['type'] == 'final'
+                assert final['transport'] == 'provider-stream'
+            if purpose == 'consent':
+                assert final['text'] == final['transcript'] == ''
+                send(client, patient + '/consent', {'action': 'accept', 'method': 'voice', 'operation_id': final['operation_id']})
+            else:
+                assert final['text'] == 'I have a mild cough'
+                assert final['source'] == 'verbatim' and final['provider'] == 'wispr'
