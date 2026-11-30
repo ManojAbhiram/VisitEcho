@@ -1,0 +1,124 @@
+import { useEffect, useRef, useState } from 'react'
+import { AudioLines, Keyboard, Mic, Square } from 'lucide-react'
+import gsap from 'gsap'
+import { useGSAP } from '@gsap/react'
+import { api, message } from '../api.js'
+import { Feedback } from './ui.jsx'
+
+gsap.registerPlugin(useGSAP)
+
+const inputs = {
+  en: { speak: 'Tap to speak', stop: 'Stop recording', checking: 'Checking your answer…', type: 'Type instead', try: 'Try a voice response' },
+  hi: { speak: 'बोलने के लिए टैप करें', stop: 'रिकॉर्डिंग रोकें', checking: 'आपका जवाब जाँच रहे हैं…', type: 'इसके बजाय टाइप करें', try: 'आवाज़ से जवाब दें' },
+  te: { speak: 'మాట్లాడటానికి నొక్కండి', stop: 'రికార్డింగ్ ఆపండి', checking: 'మీ సమాధానాన్ని పరిశీలిస్తున్నాము…', type: 'టైప్ చేయండి', try: 'మాట్లాడి సమాధానం ఇవ్వండి' },
+}
+
+export function VoiceCapture({ endpoint, purpose, language, prompt, version, simulated, onResult, onType, scenario }) {
+  const [state, setState] = useState('idle')
+  const [error, setError] = useState('')
+  const [fixture, setFixture] = useState('')
+  const ref = useRef(null)
+  const stream = useRef(null)
+  const recorder = useRef(null)
+  const timer = useRef(null)
+  const controller = useRef(null)
+  const alive = useRef(true)
+  const labels = inputs[language] || inputs.en
+
+  function stopStream() {
+    clearTimeout(timer.current)
+    stream.current?.getTracks().forEach(track => track.stop())
+    stream.current = null
+  }
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      controller.current?.abort()
+      if (recorder.current?.state === 'recording') recorder.current.stop()
+      stopStream()
+    }
+  }, [])
+
+  useGSAP(() => {
+    if (state !== 'recording') return
+    const media = gsap.matchMedia()
+    media.add('(prefers-reduced-motion: no-preference)', () => {
+      gsap.to('[data-recording-pulse]', { scale: 1.23, opacity: .4, duration: .68, yoyo: true, repeat: -1 })
+    })
+    return () => media.revert()
+  }, { scope: ref, dependencies: [state], revertOnUpdate: true })
+
+  async function send(blob, chosenFixture) {
+    if (!alive.current) return
+    setState('checking')
+    setError('')
+    const body = new FormData()
+    if (blob?.size) {
+      const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm'
+      body.set('audio', blob, 'answer.' + extension)
+    }
+    if (chosenFixture) body.set('scenario', chosenFixture)
+    body.set('purpose', purpose)
+    body.set('language', language)
+    if (prompt) body.set('prompt', prompt)
+    if (version) body.set('version', String(version))
+    controller.current = new AbortController()
+    try {
+      const result = await api(endpoint + '/speech', { body, signal: controller.current.signal })
+      if (!alive.current) return
+      if (!result.text && !result.visit && !result.consent_action) setError('No answer was captured. Try speaking again or type your answer.')
+      else await onResult(result)
+    } catch (problem) {
+      if (alive.current && problem.name !== 'AbortError') setError(message(problem))
+    } finally {
+      if (alive.current) setState('idle')
+    }
+  }
+
+  async function record() {
+    if (state === 'recording') {
+      recorder.current?.stop()
+      return
+    }
+    setError('')
+    setState('requesting')
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error('Recording is unavailable on this device. You can type your answer.')
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (!alive.current) {
+        mic.getTracks().forEach(track => track.stop())
+        return
+      }
+      stream.current = mic
+      const chunks = []
+      const format = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(candidate => MediaRecorder.isTypeSupported(candidate))
+      const entry = new MediaRecorder(mic, format ? { mimeType: format } : undefined)
+      recorder.current = entry
+      entry.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+      entry.onstop = () => { stopStream(); send(new Blob(chunks, { type: entry.mimeType }), simulated ? (fixture || scenario || 'routine') : '') }
+      entry.onerror = () => { stopStream(); setError('Recording stopped. Try again or type your answer.'); setState('idle') }
+      entry.start()
+      setState('recording')
+      timer.current = setTimeout(() => { if (entry.state === 'recording') entry.stop() }, 30_000)
+    } catch (problem) {
+      if (!alive.current) return
+      stopStream()
+      setError(problem.name === 'NotAllowedError' ? 'Microphone access was blocked. You can type your answer.' : message(problem))
+      setState('idle')
+    }
+  }
+
+  return <div ref={ref} className="voice-stack">
+    <button type="button" className={'button primary voice-button ' + (state === 'recording' ? 'recording' : '')} disabled={state === 'checking' || state === 'requesting'} onClick={record}>
+      <span data-recording-pulse>{state === 'recording' ? <Square size={21} /> : <Mic size={23} />}</span>{state === 'recording' ? labels.stop : state === 'checking' ? labels.checking : state === 'requesting' ? 'Opening microphone…' : labels.speak}
+    </button>
+    <button type="button" className="button secondary" onClick={onType} disabled={state !== 'idle'}><Keyboard size={19} />{labels.type}</button>
+    {simulated && <details className="fixture-tools"><summary>Simulated speech controls</summary>
+      {purpose === 'intake' && <label>Voice fixture<select value={fixture} onChange={event => setFixture(event.target.value)}><option value="">Routine answer</option><option value="urgent">Urgent answer</option><option value="unreliable">Unreliable transcript</option><option value="telugu-english">Telugu and English</option><option value="hindi-english">Hindi and English</option><option value="mixed">Three languages</option></select></label>}
+      <button type="button" className="button subtle" disabled={state !== 'idle'} onClick={() => send(null, fixture || scenario || 'routine')}><AudioLines size={17} />{labels.try}</button>
+    </details>}
+    <Feedback error>{error}</Feedback>
+  </div>
+}

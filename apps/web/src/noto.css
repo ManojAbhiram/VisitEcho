@@ -1,0 +1,6 @@
+@font-face { font-family: 'Noto Sans'; src: url('./NotoSans-Regular.ttf') format('truetype'); font-weight: 400 599; font-display: swap; }
+@font-face { font-family: 'Noto Sans'; src: url('./NotoSans-Bold.ttf') format('truetype'); font-weight: 600 900; font-display: swap; }
+@font-face { font-family: 'Noto Sans Telugu'; src: url('./NotoSansTelugu-Regular.ttf') format('truetype'); font-weight: 400 599; font-display: swap; }
+@font-face { font-family: 'Noto Sans Telugu'; src: url('./NotoSansTelugu-Bold.ttf') format('truetype'); font-weight: 600 900; font-display: swap; }
+@font-face { font-family: 'Noto Sans Devanagari'; src: url('./NotoSansDevanagari-Regular.ttf') format('truetype'); font-weight: 400 599; font-display: swap; }
+@font-face { font-family: 'Noto Sans Devanagari'; src: url('./NotoSansDevanagari-Bold.ttf') format('truetype'); font-weight: 600 900; font-display: swap; }

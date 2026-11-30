@@ -1,0 +1,25 @@
+services:
+  visitecho:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      VISITECHO_MODE: local
+      VISITECHO_DB: /data/visitecho.sqlite3
+      VISITECHO_STAFF_PASSWORD: ${VISITECHO_STAFF_PASSWORD:-visitecho-local}
+      VISITECHO_SPEECH_MODE: ${VISITECHO_SPEECH_MODE:-disabled}
+    volumes:
+      - visitecho-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 5
+
+volumes:
+  visitecho-data:
