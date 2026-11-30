@@ -15,26 +15,27 @@ VisitEcho connects multilingual patient intake, clinician-confirmed instructions
 
 The production container serves the built React application and role APIs through a single FastAPI process. [Architecture](docs/architecture.md)
 
-## Run with Docker on Windows
+## Run the prototype with Docker
 
-Start Docker Desktop with Linux containers and check that `docker version` reports both **Client** and **Server**. From the project directory in PowerShell, explicitly enable synthetic speech and start the local app.
+Start Docker with Linux containers. From the project directory, run:
 
-~~~powershell
-$env:VISITECHO_SPEECH_MODE = 'fixture'
+~~~sh
 docker compose up --build
 ~~~
 
-Open [the staff workspace](http://127.0.0.1:8000/staff) and sign in with the local development password `visitecho-local`. The [readiness endpoint](http://127.0.0.1:8000/api/health) should return HTTP 200. Fixture mode labels the relevant views **Simulated speech** and uses scripted transcripts with locally generated playback. With speech disabled, use typing and captions.
+Open the [VisitEcho home page](http://localhost:8000), then choose **Open staff workspace** and sign in with `visitecho-local`. The [readiness endpoint](http://localhost:8000/api/health) should return HTTP 200. `docker-compose.yml` publishes port 8000 and defaults to simulated speech. The prototype uses scripted transcripts and local audio synthesis, so it starts without a `.env` file or API keys. Use synthetic visits with this configuration.
 
 Press Ctrl+C to stop the foreground service, or run `docker compose down` from another PowerShell session. The named `visitecho-data` volume retains the SQLite database across container replacement. You can verify that by opening an existing private visit link after `docker compose up -d --force-recreate` completes.
 
 ## Walk through a visit
 
-1. In the staff workspace, select **Create visit link** and open the private invitation in an incognito window or a separate browser profile.
-2. Choose English, accept consent, and try a fictional routine concern such as “My throat has been sore for two days.” Review the transcript when using simulated speech, then finish the intake. Check that the patient sees a visit reference and a waiting screen.
-3. Back in the staff workspace, open the new visit and review the patient's wording. Enter a synthetic instruction such as “Return to the clinic on Friday” and confirm the patient-facing plan.
-4. In the patient window, play the confirmed plan once audio is ready, then complete teach-back. If an item requires staff review, resolve it in the staff workspace before continuing.
-5. Open the completed visit's take-home view and share a caregiver link. Open the link in a fresh browser profile, play the recap, then revoke the link from the patient view and confirm the caregiver no longer has access.
+1. In the staff workspace, select **Create visit link** and **Create link**. Copy the invitation and open it in a separate browser window.
+2. Choose **English** and **I agree**. At the first prompt, open **Simulated speech controls** and choose **Try a voice response**. Edit **Patient-confirmed wording** if you want to show a correction, then select **Continue**. Repeat for the remaining prompts or choose **Type instead**. Intake ends at **Your answers were sent**.
+3. In the staff window, open that visit. Enter `Follow-up visit` as the instruction title and `Return to the clinic on Friday morning.` as the patient-facing instruction. Select **Save draft**, then **Confirm plan v1**.
+4. In the patient window, select **Hear this instruction**. For teach-back, use **Try a voice response** under the simulated controls or type the exact confirmed instruction. To demonstrate staff review instead, enter `Not sure` for three attempts, then use **Record resolution** in the staff workspace with a synthetic reason.
+5. In the completed visit, select **Play my plan**, then **Share recap** → **Create caregiver link**. Open that link in a separate window and play the recap. Return to the patient window to revoke the link and confirm the caregiver page updates.
+
+For a separate urgency demo, create a second visit and select **Urgent answer** under **Simulated speech controls**. Choose **Try a voice response** to show the patient handoff and the **Nurse review** row at the top of the staff queue.
 
 The [approved visit design](docs/design/clinic-visit-design.md) has the scripted language cases. The [implementation plan](docs/design/wispr-clinic-epic.md) records the timing targets and release checks.
 
@@ -89,8 +90,6 @@ If `docker version` can’t connect to the Linux engine, start Docker Desktop an
 
 ## Event packaging
 
-Scaler’s Round 2 dashboard calls for source on the official Docker template, a live link through December 2, a public walkthrough video, and an idea deck. The public event schedule and dashboard show different Round 2 end dates. Check the signed-in round details for the exact cutoff and obtain the official template before preparing a submission. [Event site](https://hackos.scaler.com/wispr/) · [Round 2 dashboard](https://hackos.scaler.com/wispr/dashboard.html)
+Submit once by **30 November at 11:59 p.m.** with the public GitHub repository, a public or unlisted YouTube walkthrough of at most three minutes, and a PDF pitch deck. The deck should describe the problem and solution, the intended users and size of the opportunity, provider dependencies and fallbacks, and the launch plan in readable text.
 
-The event calls for building hands-free with Wispr Flow. Verify that build requirement with the organizer’s instructions. Verify in-app speech independently by running real recognition and playback in English, Hindi, and Telugu, including the approved mixed-language cases. The local fixture walkthrough does not verify Wispr Flow usage or live provider performance. [Event theme and rules](https://hackos.scaler.com/wispr/#theme)
-
-Use the official template's build entry point and paths on the event host. Set hosted mode on one HTTPS application instance and confirm that a writable volume holds the SQLite database and related files across a container replacement. Rehearse the full visit and caregiver replay from fresh sessions on the hosted URL before submission.
+A live link is optional. For external hosting, configure hosted mode and a strong staff password, use HTTPS, and mount persistent storage for SQLite. Verify the chosen speech providers before describing live recognition or language coverage in the walkthrough. The default walkthrough uses simulated speech.

@@ -28,6 +28,15 @@ log = logging.getLogger('visitecho')
 PRIVATE = {'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'}
 LOCAL_PASSWORD = 'visitecho-local'
 MAX_REQUEST_BYTES = MAX_CAPTURE_BYTES + 65536
+PRIVATE_PATH = re.compile(r'(/api/(?:patient|caregiver|recap)/)[^/\s?"\']+')
+
+
+def redact_private_path(record):
+    message, matches = PRIVATE_PATH.subn(r'\g<1>[redacted]', record.getMessage())
+    if matches:
+        record.msg = message
+        record.args = ()
+    return True
 
 
 class BoundedRequestBody:
@@ -253,6 +262,8 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
         store.initialize()
         # Prevent routine access logs from recording signed URLs for any role.
         logging.getLogger('uvicorn.access').disabled = True
+        # Uvicorn logs WebSocket handshakes separately from HTTP access.
+        logging.getLogger('uvicorn.error').addFilter(redact_private_path)
         stop = asyncio.Event()
         worker = asyncio.create_task(audio_worker(stop)) if speech_mode != 'disabled' else None
         try:

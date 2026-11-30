@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+import logging
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
@@ -86,6 +87,28 @@ def test_urgent_review_acknowledgement_and_resume(client):
     assert send(client, visit_url + '/handoff', {'action': 'acknowledge'}, headers)['status'] == 'urgent'
     assert send(client, visit_url + '/handoff', {'action': 'resume'}, headers)['status'] == 'intake'
     assert send(client, patient + '/intake', {'text': 'I cannot breathe', 'operation_id': 'urgent'})['status'] == 'intake'
+
+
+@pytest.mark.parametrize(('answer', 'status'), [
+    ('No chest pain yesterday and now I have chest pain', 'urgent'),
+    ('No chest pain yesterday and now no chest pain', 'intake'),
+    ('No chest pain or shortness of breath', 'intake'),
+])
+def test_urgent_match_honors_a_new_time_clause(client, answer, status):
+    _, patient = invite(client, staff(client))
+    send(client, patient + '/consent', {'action': 'accept'})
+    assert send(client, patient + '/intake', {'text': answer})['status'] == status
+
+
+def test_uvicorn_logs_redact_private_websocket_path(client, caplog):
+    logger = logging.getLogger('uvicorn.error')
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        logger.info('%s - "WebSocket %s" [accepted]', '127.0.0.1:8080', '/api/patient/synthetic-token/speech/stream')
+        logger.info('Application startup complete.')
+    assert caplog.messages == [
+        '127.0.0.1:8080 - "WebSocket /api/patient/[redacted]/speech/stream" [accepted]',
+        'Application startup complete.',
+    ]
 
 
 def test_plan_review_share_version_and_delete(client):

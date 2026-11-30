@@ -85,6 +85,7 @@ label input, label select, label textarea { font-size: 1rem; font-weight: 400; }
 .help { font-size: .825rem; font-weight: 450; }
 .error-text { color: var(--urgent); }
 .badge { display: inline-flex; gap: 7px; align-items: center; width: fit-content; padding: 4px 9px; border-radius: 99px; font-size: .75rem; line-height: 1.4; font-weight: 700; background: var(--surface-subtle); white-space: nowrap; }
+.badge.status { border-radius: 999px; font-size: .875rem; font-weight: 600; }
 .badge i, .badge > span, .visual-chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .audio-badge { color: var(--primary-deep); background: var(--selected); border: 1px solid #c3eaf0; padding: 7px 11px; }
 .simulated { color: var(--review); background: var(--review-tint); }

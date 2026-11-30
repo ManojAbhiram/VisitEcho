@@ -2,12 +2,12 @@ services:
   visitecho:
     build: .
     ports:
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     environment:
       VISITECHO_MODE: ${VISITECHO_MODE:-local}
       VISITECHO_DB: /data/visitecho.sqlite3
       VISITECHO_STAFF_PASSWORD: ${VISITECHO_STAFF_PASSWORD:-visitecho-local}
-      VISITECHO_SPEECH_MODE: ${VISITECHO_SPEECH_MODE:-disabled}
+      VISITECHO_SPEECH_MODE: ${VISITECHO_SPEECH_MODE:-fixture}
       VISITECHO_SPEECH_PROVIDER: ${VISITECHO_SPEECH_PROVIDER:-auto}
       WISPR_FLOW_API_KEY: ${WISPR_FLOW_API_KEY:-}
       WISPR_FLOW_ENDPOINT: ${WISPR_FLOW_ENDPOINT:-https://platform-api.wisprflow.ai/api/v1/dash/api}
