@@ -249,6 +249,7 @@ export function Patient({ token, config }) {
   </div></section>
   else if (visit.plan && ['teach_back', 'review', 'complete'].includes(visit.status)) {
     const item = visit.plan.items.find(instruction => instruction.id === visit.teach_back?.current_item_id) || visit.plan.items[0]
+    const speakers = new Set(visit.teach_back?.attempts?.map(attempt => attempt.speaker))
     content = <>
       {visit.status === 'teach_back' && item && <section className="panel patient-panel"><div className="patient-content">
         <span className="overline"><MessageCircle size={17} /> TEACH-BACK</span>
@@ -259,7 +260,7 @@ export function Patient({ token, config }) {
         <Answer key={visit.plan.version + ':' + item.id} endpoint={endpoint} purpose="teach-back" prompt={item.id} version={visit.plan.version} language={visit.plan.language} interfaceLanguage={language} busy={busy} simulated={simulated} assisted={visit.assisted || visit.caregiver_assisted} onVisit={snapshot.update} onAnswer={body => run('/teach-back', { ...body, item_id: item.id, version: visit.plan.version })} />
       </div></section>}
       {visit.status === 'review' && <Feedback>Clinic staff will help you review the remaining instructions. You can still replay your confirmed plan.</Feedback>}
-      {visit.status === 'complete' && <Feedback>{visit.teach_back?.resolution?.speaker === 'caregiver' ? 'Caregiver understood.' : 'Your visit is complete.'}</Feedback>}
+      {visit.status === 'complete' && <Feedback>Your visit is complete.{visit.assisted && speakers.has('caregiver') && (speakers.has('patient') ? ' The patient and caregiver both answered teach-back.' : ' The caregiver answered teach-back.')}{visit.assisted && speakers.has('patient') && !speakers.has('caregiver') && ' The patient answered teach-back.'}</Feedback>}
       <Replay visit={visit} endpoint={endpoint} run={run} busy={busy} notify={setError} onDeleted={setDeleted} />
     </>
   } else content = <StatusScreen icon={Clock3} title="Waiting for clinic staff"><p>Please wait for clinic staff.</p></StatusScreen>

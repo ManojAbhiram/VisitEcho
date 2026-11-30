@@ -8,9 +8,9 @@ import { Feedback } from './ui.jsx'
 gsap.registerPlugin(useGSAP)
 
 const inputs = {
-  en: { speak: 'Tap to speak', stop: 'Stop recording', checking: 'Checking your answer…', type: 'Type instead', try: 'Try a voice response' },
-  hi: { speak: 'बोलने के लिए टैप करें', stop: 'रिकॉर्डिंग रोकें', checking: 'आपका जवाब जाँच रहे हैं…', type: 'इसके बजाय टाइप करें', try: 'आवाज़ से जवाब दें' },
-  te: { speak: 'మాట్లాడటానికి నొక్కండి', stop: 'రికార్డింగ్ ఆపండి', checking: 'మీ సమాధానాన్ని పరిశీలిస్తున్నాము…', type: 'టైప్ చేయండి', try: 'మాట్లాడి సమాధానం ఇవ్వండి' },
+  en: { speak: 'Tap to speak', stop: 'Stop recording', checking: 'Checking your answer…', type: 'Type instead', try: 'Try a voice response', draft: 'Draft transcript' },
+  hi: { speak: 'बोलने के लिए टैप करें', stop: 'रिकॉर्डिंग रोकें', checking: 'आपका जवाब जाँच रहे हैं…', type: 'इसके बजाय टाइप करें', try: 'आवाज़ से जवाब दें', draft: 'बोले गए शब्दों का मसौदा' },
+  te: { speak: 'మాట్లాడటానికి నొక్కండి', stop: 'రికార్డింగ్ ఆపండి', checking: 'మీ సమాధానాన్ని పరిశీలిస్తున్నాము…', type: 'టైప్ చేయండి', try: 'మాట్లాడి సమాధానం ఇవ్వండి', draft: 'మాట్లాడిన మాటల ముసాయిదా' },
 }
 
 export function VoiceCapture({ endpoint, purpose, language, prompt, version, simulated, onResult, onType, scenario }) {
@@ -18,7 +18,7 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
   const [error, setError] = useState('')
   const [fixture, setFixture] = useState('')
   const [level, setLevel] = useState(0)
-  const [streamStatus, setStreamStatus] = useState('')
+  const [preview, setPreview] = useState(null)
   const ref = useRef(null)
   const stream = useRef(null)
   const recorder = useRef(null)
@@ -92,10 +92,11 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
 
   async function record() {
     if (state === 'recording') {
-      recorder.current?.stop()
+      if (recorder.current?.state === 'recording') recorder.current.stop()
       return
     }
     setError('')
+    setPreview(null)
     setState('requesting')
     try {
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error('Recording is unavailable on this device. You can type your answer.')
@@ -135,17 +136,67 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
       const chosenFixture = simulated ? (fixture || scenario || 'routine') : ''
       let socket
       let streamError
+      let stopped = false
+      let settled = false
+      const upload = () => {
+        if (!alive.current || settled) return
+        settled = true
+        if (streamError) {
+          setError(streamError)
+          setState('idle')
+          return
+        }
+        send(new Blob(chunks, { type: entry.mimeType }), chosenFixture)
+      }
       try {
         socket = new WebSocket(`${protocol}//${location.host}/api${endpoint}/speech/stream`)
         ws.current = socket
-        socket.onmessage = event => {
-          const result = JSON.parse(event.data)
-          if (result.type === 'error') streamError = result.detail
+        socket.onmessage = async event => {
+          if (!alive.current || settled) return
+          let result
+          try {
+            result = JSON.parse(event.data)
+          } catch {
+            socket.close()
+            return
+          }
+          if (!result || typeof result !== 'object') {
+            socket.close()
+            return
+          }
+          if (result.type === 'partial') {
+            if (!stopped && purpose !== 'consent' && typeof result.text === 'string' && result.text.trim()) {
+              setPreview({ text: result.text, language: result.language })
+            }
+            return
+          }
+          if (result.type === 'error') {
+            streamError = result.detail || 'The recording could not be completed.'
+            socket.close()
+            if (stopped) upload()
+            return
+          }
+          if (result.type !== 'final' || !stopped) return
+          settled = true
+          socket.close()
+          try {
+            if (!result.text && !result.visit && !result.consent_action) setError('No answer was captured. Try speaking again or type your answer.')
+            else await onResult(result)
+          } catch (problem) {
+            if (alive.current) setError(message(problem))
+          } finally {
+            if (alive.current) setState('idle')
+          }
         }
         socket.onopen = () => {
           socket.send(JSON.stringify({ type: 'start', language, purpose, prompt, version, scenario: chosenFixture, mime_type: entry.mimeType }))
           chunks.forEach(chunk => socket.send(chunk))
-          setStreamStatus('Streaming audio?')
+        }
+        socket.onclose = () => {
+          if (ws.current === socket) ws.current = null
+          if (!alive.current || settled) return
+          setPreview(null)
+          if (stopped) upload()
         }
       } catch {
         // The completed recording can still be uploaded over HTTP.
@@ -153,56 +204,36 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
       entry.ondataavailable = event => {
         if (!event.data.size) return
         chunks.push(event.data)
-        if (socket?.readyState === WebSocket.OPEN) socket.send(event.data)
+        if (socket && socket.readyState === WebSocket.OPEN) socket.send(event.data)
       }
       entry.onstop = () => {
         stopStream()
-        setStreamStatus('')
-        if (!alive.current) return
-        const upload = () => {
-          if (streamError) {
-            setError(streamError)
-            setState('idle')
-            return
-          }
-          send(new Blob(chunks, { type: entry.mimeType }), chosenFixture)
-        }
-        if (socket?.readyState !== WebSocket.OPEN) {
+        if (!alive.current || settled) return
+        stopped = true
+        setPreview(null)
+        if (!socket || socket.readyState !== WebSocket.OPEN) {
           socket?.close()
-          ws.current = null
           upload()
           return
         }
         setState('checking')
-        let settled = false
-        socket.onmessage = async event => {
-          if (!alive.current || settled) return
-          try {
-            const result = JSON.parse(event.data)
-            if (result.type === 'partial') return
-            settled = true
-            socket.close()
-            if (result.type === 'error') setError(result.detail)
-            else if (!result.text && !result.visit && !result.consent_action) setError('No answer was captured. Try speaking again or type your answer.')
-            else await onResult(result)
-          } catch (problem) {
-            if (alive.current) setError(message(problem))
-          } finally {
-            if (settled && alive.current) setState('idle')
-          }
-        }
-        socket.onclose = () => {
-          if (ws.current === socket) ws.current = null
-          if (!settled && alive.current) upload()
-        }
         socket.send(JSON.stringify({ type: 'stop' }))
       }
-      entry.onerror = () => { ws.current?.close(); ws.current = null; stopStream(); setStreamStatus(''); setError('Recording stopped. Try again or type your answer.'); setState('idle') }
+      entry.onerror = () => {
+        settled = true
+        socket?.close()
+        stopStream()
+        if (!alive.current) return
+        setPreview(null)
+        setError('Recording stopped. Try again or type your answer.')
+        setState('idle')
+      }
       entry.start(500)
       setState('recording')
       timer.current = setTimeout(() => { if (entry.state === 'recording') entry.stop() }, 30_000)
     } catch (problem) {
       if (!alive.current) return
+      ws.current?.close()
       stopStream()
       setError(problem.name === 'NotAllowedError' ? 'Microphone access was blocked. You can type your answer.' : message(problem))
       setState('idle')
@@ -213,8 +244,9 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
     <button type="button" className={'button primary voice-button ' + (state === 'recording' ? 'recording' : '')} disabled={state === 'checking' || state === 'requesting'} onClick={record}>
       <span data-recording-pulse>{state === 'recording' ? <Square size={21} /> : <Mic size={23} />}</span>{state === 'recording' ? labels.stop : state === 'checking' ? labels.checking : state === 'requesting' ? 'Opening microphone…' : labels.speak}
     </button>
-    {state === 'recording' && <div className="audio-meter" aria-hidden="true"><div className="audio-meter-bar" style={{ width: `${Math.max(8, level)}%` }} />{streamStatus && <span className="help">{streamStatus}</span>}</div>}
+    {state === 'recording' && <div className="audio-meter" aria-hidden="true"><div className="audio-meter-bar" style={{ width: `${Math.max(8, level)}%` }} /></div>}
     <button type="button" className="button secondary" onClick={onType} disabled={state !== 'idle'}><Keyboard size={19} />{labels.type}</button>
+    {state === 'recording' && preview && <div className="transcript" role="status"><strong>{labels.draft}</strong><p lang={preview.language || language}>{preview.text}</p></div>}
     {simulated && <details className="fixture-tools"><summary>Simulated speech controls</summary>
       {purpose === 'intake' && <label>Voice fixture<select value={fixture} onChange={event => setFixture(event.target.value)}><option value="">Routine answer</option><option value="urgent">Urgent answer</option><option value="unreliable">Unreliable transcript</option><option value="telugu-english">Telugu and English</option><option value="hindi-english">Hindi and English</option><option value="mixed">Three languages</option></select></label>}
       <button type="button" className="button subtle" disabled={state !== 'idle'} onClick={() => send(null, fixture || scenario || 'routine')}><AudioLines size={17} />{labels.try}</button>

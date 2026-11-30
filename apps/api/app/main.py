@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, Header, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
@@ -128,7 +128,7 @@ def public_visit(db, visit, settings, role, patient_secret=None, summary=False):
         intake=visit['intake'], alert=alert, plan=plan_view(db, visit, plan_base, role),
         draft=visit['draft'] if role == 'staff' else None, teach_back=review, share=share, consent=visit['consent'],
         staff_question=visit['staff_question'] if role == 'staff' else bool(visit['staff_question']),
-        missing_fields=[key for key in d.PROMPTS if not any(answer['prompt'] == key and not answer['uncertain'] for answer in visit['intake'])],
+        missing_fields=d.missing_intake_fields(visit),
         doctor_summary=build_doctor_summary(visit) if role == 'staff' else None,
     )
     return view
@@ -356,6 +356,17 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
             rows = db.execute('SELECT id FROM visits ORDER BY priority, priority_at, id LIMIT 100').fetchall()
             return {'visits': [public_visit(db, store.visit(db, row['id']), settings, 'staff', summary=True) for row in rows]}
 
+    @app.get('/api/staff/patients')
+    def find_patient(reference: str = Query(min_length=1, max_length=32), _staff=Depends(staff_access)):
+        with store.connect() as db:
+            prior = db.execute(
+                "SELECT id FROM invitations WHERE reference=? AND status='accepted'",
+                (reference.strip().upper(),),
+            ).fetchone()
+            visit = store.visit(db, prior['id']) if prior else None
+            record = {'id': visit['id'], 'reference': visit['reference'], 'status': d.status(visit)} if visit else None
+            return {'patients': [record] if record else []}
+
     @app.post('/api/staff/visits')
     def create_visit(body: d.Invitation | None = None, _staff=Depends(staff_access)):
         secret = token()
@@ -428,7 +439,8 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
         translation = None
         if language != 'en' and (not urgent or speech_mode == 'fixture') and hasattr(speech, 'translate'):
             translation = speech.translate(body.text, language)
-        extracted = {} if urgent or d.ambiguous(body.text) else ai.extract_intake_slots(body.text, prompt['id'], snapshot['intake'])
+        answer_language = language or body.language or snapshot['language']
+        evidence = {} if urgent else ai.grounded_intake_slots(body.text, prompt['id'])
 
         with store.connect(write=True) as db:
             visit, prompt = current_intake(db)
@@ -439,11 +451,11 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
             captured = expected_speech(visit, 'intake', body.speech_id)
             transcript = captured['transcript'] if captured else None
             source = 'verbatim' if (captured and captured.get('verbatim')) else ('Speech service transcript' if transcript else 'Typed answer')
-            visit.setdefault('extracted_slots', {}).update(extracted)
             visit['intake'].append({
                 'prompt': prompt['id'], 'text': body.text, 'transcript': transcript, 'source': source,
-                'language': language or body.language or visit['language'], 'speaker': body.speaker,
-                'uncertain': d.ambiguous(body.text), 'translation': translation,
+                'language': answer_language, 'speaker': body.speaker,
+                'uncertain': d.ambiguous(body.text) if urgent else prompt['id'] not in evidence,
+                'translation': translation, 'slot_evidence': evidence,
             })
             visit['questions_used'] += 1
             next_language = captured['language'] if captured else body.language
@@ -517,12 +529,12 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
 
     @app.post('/api/patient/{secret}/teach-back')
     def teach_back(secret: str, body: d.TeachBack):
-        with store.connect(write=True) as db:
+        def active_teach_back(db):
             visit = patient_visit(store, db, secret)
             plan = visit['plan']
             check_version(body.version, plan['version'] if plan else None)
             if operation_replayed(visit, 'teach_back', body.operation_id):
-                return public_visit(db, visit, settings, 'patient', secret)
+                return visit, None, None
             if body.speaker == 'caregiver' and not visit.get('assisted', False):
                 raise forbidden()
             review = visit['teach_back']
@@ -531,22 +543,41 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
                 raise conflict('This teach-back step is no longer active.')
             captured = expected_speech(visit, 'teach-back', body.speech_id)
             item = next(item for item in plan['items'] if item['id'] == current)
-            result, reason, re_explanation = ai.evaluate_teach_back(item, body.text, speech_mode, visit.get('language', 'en'))
-            attempt = {'item_id': current, 'status': result, 'quote': body.text, 'reason': reason, 'speaker': body.speaker, 'at': d.timestamp()}
+            return visit, item, captured
+
+        with store.connect() as db:
+            snapshot, item, _ = active_teach_back(db)
+            if item is None:
+                return public_visit(db, snapshot, settings, 'patient', secret)
+        language = snapshot['plan']['language']
+        result, reason, re_explanation = ai.evaluate_teach_back(item, body.text, speech_mode, language)
+        with store.connect(write=True) as db:
+            visit, item, captured = active_teach_back(db)
+            if item is None:
+                return public_visit(db, visit, settings, 'patient', secret)
+            if visit['state_revision'] != snapshot['state_revision']:
+                raise conflict()
+            review = visit['teach_back']
+            current = item['id']
+            attempt = {
+                'item_id': current, 'status': result, 'quote': body.text, 'reason': reason,
+                'speaker': body.speaker, 'language': language, 'at': d.timestamp(),
+            }
             if re_explanation:
                 attempt['re_explanation'] = re_explanation
             if captured:
                 attempt['transcript'] = captured['transcript']
+                attempt['source'] = 'verbatim' if captured.get('verbatim') else 'Speech service transcript'
             review['attempts'].append(attempt)
             review['results'] = [old for old in review['results'] if old['item_id'] != current] + [attempt]
             record_operation(visit, 'teach_back', body.operation_id)
             if result == 'understood':
                 understood = {record['item_id'] for record in review['results'] if record['status'] == 'understood'}
-                review['current_item_id'] = next((item['id'] for item in plan['items'] if item['id'] not in understood), None)
+                review['current_item_id'] = next((item['id'] for item in visit['plan']['items'] if item['id'] not in understood), None)
                 review['repeat_count'] = 0
                 if not review['current_item_id']:
                     visit['phase'] = 'complete'
-            elif speech_mode != 'fixture' or review['repeat_count'] >= 2:
+            elif review['repeat_count'] >= 2:
                 review['review_required'] = True
             else:
                 review['repeat_count'] += 1
@@ -622,17 +653,21 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
 
     @app.post('/api/patient/{secret}/question')
     def question(secret: str, body: d.Question):
-        with store.connect(write=body.request_staff and body.context == 'clinic') as db:
+        with store.connect() as db:
             visit = patient_visit(store, db, secret)
             plan = visit['plan']
             if not plan:
                 raise conflict('A clinician-confirmed plan is required.')
             check_version(body.version, plan['version'])
-            answer_text, item = ai.answer_plan_question(plan, body.text, visit.get('language', 'en'))
+        answer_text, item = ai.answer_plan_question(plan, body.text, plan['language'], mode=speech_mode)
+        can_request_staff = body.request_staff and body.context == 'clinic'
+        with store.connect(write=can_request_staff) as db:
+            visit = patient_visit(store, db, secret)
+            check_version(plan['version'], visit['plan']['version'] if visit['plan'] else None)
             if item:
                 patient_item = {key: value for key, value in item.items() if key != 'source'}
                 return {'answer': answer_text, 'item': patient_item, 'staff_requested': False}
-            requested = body.request_staff and body.context == 'clinic' and visit['phase'] != 'complete'
+            requested = can_request_staff and visit['phase'] != 'complete'
             if requested:
                 visit['staff_question'] = {'text': body.text, 'at': d.timestamp(), 'version': plan['version']}
                 store.save(db, visit)
@@ -765,7 +800,7 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
             raise Problem(503, 'speech-disabled', 'Recording is unavailable in this environment.', 'Type your answer or use the consent buttons.')
         return invitation, visit, reference
 
-    async def process_capture(secret, capture, media_type, scenario, reference, invitation, visit):
+    async def process_capture(secret, capture, media_type, scenario, reference, invitation, visit, streaming_result=None):
         purpose = reference['purpose']
         if len(capture) > MAX_CAPTURE_BYTES:
             raise Problem(413, 'capture-too-large', 'The recording exceeds the upload limit.', 'Record a shorter answer or type it.')
@@ -777,7 +812,9 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
         provider = getattr(speech, 'active_stt_provider', speech_mode)
         verbatim = False
         try:
-            if adapter is None:
+            if streaming_result is not None:
+                transcript, detected, provider, verbatim = streaming_result
+            elif adapter is None:
                 transcript, detected, provider, verbatim = await run_in_threadpool(
                     speech.transcribe_with_source, capture, media_type, scenario, reference,
                 )
@@ -851,6 +888,7 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
     @app.websocket('/api/patient/{secret}/speech/stream')
     async def transcribe_stream(websocket: WebSocket, secret: str):
         await websocket.accept()
+        stream = None
         try:
             async with asyncio.timeout(40):
                 first = await websocket.receive()
@@ -860,6 +898,13 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
                 invitation, visit, reference = speech_reference(
                     secret, config.purpose, config.language, config.prompt, config.version,
                 )
+                media_type = config.mime_type.split(';')[0].lower()
+                incoming = asyncio.Queue()
+
+                async def send_partial(text, detected):
+                    if config.purpose != 'consent' and text:
+                        await websocket.send_json({'type': 'partial', 'text': text, 'language': detected})
+
                 chunks = bytearray()
                 while True:
                     message = await websocket.receive()
@@ -868,22 +913,51 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
                     if message.get('bytes') is not None:
                         if len(chunks) + len(message['bytes']) > MAX_CAPTURE_BYTES:
                             raise Problem(413, 'capture-too-large', 'The recording exceeds the upload limit.', 'Record a shorter answer or type it.')
-                        chunks.extend(message['bytes'])
-                        await websocket.send_json({'type': 'partial', 'bytes_received': len(chunks)})
+                        chunk = message['bytes']
+                        if not chunk:
+                            continue
+                        first_chunk = not chunks
+                        chunks.extend(chunk)
+                        if (first_chunk and speech_mode == 'real' and getattr(speech, 'active_stt_provider', None) == 'wispr'
+                                and media_type in SUPPORTED_AUDIO and hasattr(speech, 'stream_wispr')):
+                            stream = asyncio.create_task(speech.stream_wispr(media_type, reference, incoming, send_partial))
+                        if stream and not stream.done():
+                            incoming.put_nowait(chunk)
+                        progress = {'type': 'partial', 'bytes_received': len(chunks)}
+                        if first_chunk and speech_mode == 'fixture' and config.purpose != 'consent':
+                            try:
+                                text, detected = Speech.fixture_transcript(config.scenario, reference)
+                                if text:
+                                    progress.update(text=text, language=detected)
+                            except SpeechUnavailable:
+                                pass
+                        await websocket.send_json(progress)
                     else:
                         StreamStop.model_validate_json(message.get('text') or '')
                         break
-                media_type = config.mime_type.split(';')[0].lower()
+                streaming_result = None
+                if stream:
+                    incoming.put_nowait(None)
+                    try:
+                        streaming_result = await asyncio.wait_for(stream, timeout=4)
+                    except (SpeechUnavailable, TimeoutError):
+                        # The buffered audio still goes through header validation and REST.
+                        pass
                 result = await process_capture(
-                    secret, bytes(chunks), media_type, config.scenario, reference, invitation, visit,
+                    secret, bytes(chunks), media_type, config.scenario, reference, invitation, visit, streaming_result,
                 )
-            await websocket.send_json({'type': 'final', **result})
+            transport = 'provider-stream' if streaming_result is not None else 'buffered'
+            await websocket.send_json({'type': 'final', 'transport': transport, **result})
         except WebSocketDisconnect:
             return
         except Problem as problem:
             await websocket.send_json({**problem.payload, 'type': 'error'})
         except (ValidationError, TimeoutError):
             await websocket.send_json({'type': 'error', 'detail': 'The recording could not be completed.'})
+        finally:
+            if stream:
+                stream.cancel()
+                await asyncio.gather(stream, return_exceptions=True)
         await websocket.close()
 
     default_static = Path(__file__).resolve().parents[2] / 'web' / 'dist'

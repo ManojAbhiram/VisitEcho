@@ -1,11 +1,19 @@
+import asyncio
 import base64
 import io
+import json
+import logging
+import math
 import os
 import shutil
+import struct
 import subprocess
+from urllib.parse import quote
 import wave
 
 import httpx
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
 
 from ..core.domain import FIXTURE_ANSWERS, FIXTURE_TRANSLATIONS, timestamp
 
@@ -13,7 +21,17 @@ from ..core.domain import FIXTURE_ANSWERS, FIXTURE_TRANSLATIONS, timestamp
 MAX_CAPTURE_BYTES = 2 * 1024 * 1024
 MAX_AUDIO_BYTES = 12 * 1024 * 1024
 MAX_JOB_ATTEMPTS = 3
-SUPPORTED_AUDIO = {'audio/webm', 'video/webm', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/mp4', 'video/mp4', 'audio/mpeg'}
+AUDIO_FORMATS = {
+    'audio/webm': 'matroska', 'video/webm': 'matroska', 'audio/ogg': 'ogg',
+    'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mp4': 'mov', 'video/mp4': 'mov', 'audio/mpeg': 'mp3',
+}
+SUPPORTED_AUDIO = set(AUDIO_FORMATS)
+SAMPLE_RATE = 16_000
+PCM_BYTES_PER_SECOND = SAMPLE_RATE * 2
+PACKET_DURATION = 1
+PACKET_BYTES = PCM_BYTES_PER_SECOND * PACKET_DURATION
+# The WebSocket debug log can include the handshake query and patient speech frames.
+WISPR_SOCKET_LOGGER = logging.Logger('visitecho.wispr', level=logging.CRITICAL + 1)
 
 
 class SpeechUnavailable(Exception):
@@ -22,6 +40,153 @@ class SpeechUnavailable(Exception):
 
 class SpeechTimeout(SpeechUnavailable):
     pass
+
+
+def audio_decode_command(media_type):
+    if media_type not in AUDIO_FORMATS:
+        raise SpeechUnavailable
+    return [
+        'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
+        '-protocol_whitelist', 'pipe', '-probesize', '32768', '-analyzeduration', '1',
+        '-f', AUDIO_FORMATS[media_type], '-i', 'pipe:0', '-map', '0:a:0',
+        '-t', '30', '-ac', '1', '-ar', str(SAMPLE_RATE), '-f', 's16le', 'pipe:1',
+    ]
+
+
+def wispr_wav(audio, media_type):
+    if not valid_audio_header(audio, media_type):
+        raise SpeechUnavailable
+    samples = b''
+    if media_type in ('audio/wav', 'audio/x-wav'):
+        with wave.open(io.BytesIO(audio)) as source:
+            if (source.getnchannels(), source.getsampwidth(), source.getframerate()) == (1, 2, SAMPLE_RATE):
+                samples = source.readframes(source.getnframes())
+                if len(samples) != source.getnframes() * 2:
+                    raise SpeechUnavailable
+    if not samples:
+        try:
+            samples = subprocess.run(
+                audio_decode_command(media_type), input=audio, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, timeout=3, check=True,
+            ).stdout
+        except subprocess.TimeoutExpired:
+            raise SpeechTimeout from None
+        except (OSError, subprocess.SubprocessError):
+            raise SpeechUnavailable from None
+    if not samples:
+        raise SpeechUnavailable
+    output = io.BytesIO()
+    with wave.open(output, 'wb') as target:
+        target.setparams((1, 2, SAMPLE_RATE, 0, 'NONE', 'not compressed'))
+        target.writeframes(samples)
+    return output.getvalue()
+
+
+def wispr_payload(context):
+    return {
+        'language': list(dict.fromkeys((context.get('language') or 'en', 'en', 'hi', 'te'))),
+        'context': {
+            'app': {'name': 'VisitEcho', 'type': 'other'},
+            'dictionary_context': ['VisitEcho', 'paracetamol', 'tablet', 'follow-up'],
+        },
+    }
+
+
+def wispr_text(data):
+    if not isinstance(data, dict):
+        raise SpeechUnavailable
+    raw_text = data.get('raw_text') or data.get('verbatim')
+    verbatim = isinstance(raw_text, str) and bool(raw_text.strip())
+    transcript = raw_text if verbatim else data.get('text') or data.get('transcript')
+    detected = data.get('detected_language') or data.get('language')
+    if isinstance(detected, str):
+        detected = detected.split('-')[0].lower()
+    if not isinstance(transcript, str) or len(transcript) > 2000 or not any(ch.isalnum() for ch in transcript):
+        transcript = ''
+    return transcript.strip(), detected if detected in ('en', 'hi', 'te') else None, verbatim
+
+
+async def receive_wispr_message(socket):
+    message = json.loads(await socket.recv())
+    if not isinstance(message, dict) or message.get('status') == 'error':
+        raise SpeechUnavailable
+    return message
+
+
+async def feed_decoder(decoder, chunks):
+    pipe_open = True
+    try:
+        while (chunk := await chunks.get()) is not None:
+            if pipe_open:
+                try:
+                    decoder.stdin.write(chunk)
+                    await decoder.stdin.drain()
+                except (BrokenPipeError, ConnectionResetError):
+                    # A duration-limited decoder may exit before the browser sends Stop.
+                    pipe_open = False
+    finally:
+        decoder.stdin.close()
+
+
+async def send_wispr_audio(socket, media_type, chunks, committed):
+    decoder = await asyncio.create_subprocess_exec(
+        *audio_decode_command(media_type), stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    feeder = asyncio.create_task(feed_decoder(decoder, chunks))
+    position = 0
+    try:
+        while True:
+            try:
+                packet = await decoder.stdout.readexactly(PACKET_BYTES)
+            except asyncio.IncompleteReadError as incomplete:
+                packet = incomplete.partial
+            if not packet:
+                break
+            # The last packet is padded so that every append uses the same duration.
+            packet = packet.ljust(PACKET_BYTES, b'\0')
+            sum_squares = sum(sample * sample for sample, in struct.iter_unpack('<h', packet))
+            volume = math.sqrt(sum_squares / SAMPLE_RATE / PACKET_DURATION) / 32768
+            await socket.send(json.dumps({
+                'type': 'append', 'position': position,
+                'audio_packets': {
+                    'packets': [base64.b64encode(packet).decode('ascii')], 'volumes': [volume],
+                    'packet_duration': PACKET_DURATION, 'audio_encoding': 'wav', 'byte_encoding': 'base64',
+                },
+            }))
+            position += 1
+        if await decoder.wait() != 0 or not position:
+            raise SpeechUnavailable
+        await feeder
+        committed.set()
+        await socket.send(json.dumps({'type': 'commit', 'total_packets': position}))
+    finally:
+        if decoder.returncode is None:
+            try:
+                decoder.kill()
+            except ProcessLookupError:
+                pass
+        feeder.cancel()
+        await asyncio.gather(feeder, return_exceptions=True)
+        # Drain the pipe so wait() can finish if the writer failed or was cancelled.
+        await decoder.stdout.read()
+        await decoder.wait()
+
+
+async def receive_wispr_text(socket, committed, on_partial):
+    while True:
+        message = await receive_wispr_message(socket)
+        if message.get('status') != 'text':
+            continue
+        text, language, verbatim = wispr_text(message.get('body'))
+        if message.get('final') is True:
+            if not committed.is_set():
+                continue
+            if not text:
+                raise SpeechUnavailable
+            return text, language, 'wispr', verbatim
+        if text and not committed.is_set():
+            await on_partial(text, language)
 
 
 class Speech:
@@ -38,6 +203,7 @@ class Speech:
         self.credential = credential
         self.wispr_key = wispr_key or os.getenv('WISPR_FLOW_API_KEY', '')
         self.wispr_endpoint = wispr_endpoint or os.getenv('WISPR_FLOW_ENDPOINT', 'https://platform-api.wisprflow.ai/api/v1/dash/api')
+        self.wispr_ws_endpoint = os.getenv('WISPR_FLOW_WS_ENDPOINT', 'wss://platform-api.wisprflow.ai/api/v1/dash/ws')
         self.provider = provider or os.getenv('VISITECHO_SPEECH_PROVIDER', 'auto')
         if self.provider not in ('auto', 'wispr', 'sarvam'):
             raise ValueError('Invalid VISITECHO_SPEECH_PROVIDER.')
@@ -71,15 +237,9 @@ class Speech:
         """Transcribe audio via Wispr Flow REST API, preserving verbatim text when available."""
         if not self.wispr_key:
             raise SpeechUnavailable
-        lang_hint = context.get('language') or 'en'
         payload = {
-            'audio': base64.b64encode(audio).decode('ascii'),
-            'languages': list(dict.fromkeys((lang_hint, 'en', 'hi', 'te'))),
-            'context': {
-                'app': {'name': 'VisitEcho', 'type': 'healthcare'},
-                'dictionary_context': ['VisitEcho', 'paracetamol', 'tablet', 'follow-up'],
-                'verbatim': True,
-            },
+            'audio': base64.b64encode(wispr_wav(audio, media_type)).decode('ascii'),
+            **wispr_payload(context),
         }
         try:
             response = httpx.post(
@@ -97,17 +257,37 @@ class Speech:
             raise SpeechTimeout from None
         except (httpx.HTTPError, ValueError):
             raise SpeechUnavailable from None
-        if not isinstance(data, dict):
+        return wispr_text(data)
+
+    async def stream_wispr(self, media_type, context, chunks, on_partial):
+        """Relay browser audio to Wispr and return only the committed transcript."""
+        if self.active_stt_provider != 'wispr' or not self.wispr_key or media_type not in SUPPORTED_AUDIO:
             raise SpeechUnavailable
-        raw_text = data.get('raw_text') or data.get('verbatim')
-        verbatim = isinstance(raw_text, str) and bool(raw_text.strip())
-        transcript = raw_text if verbatim else data.get('text') or data.get('transcript')
-        detected = data.get('detected_language') or data.get('language')
-        if isinstance(detected, str):
-            detected = detected.split('-')[0].lower()
-        if not isinstance(transcript, str) or len(transcript) > 2000 or not any(ch.isalnum() for ch in transcript):
-            transcript = ''
-        return transcript.strip(), detected if detected in ('en', 'hi', 'te') else None, verbatim
+        separator = '&' if '?' in self.wispr_ws_endpoint else '?'
+        uri = f'{self.wispr_ws_endpoint}{separator}api_key={quote(f"Bearer {self.wispr_key}", safe="")}'
+        try:
+            async with connect(uri, open_timeout=2, close_timeout=1, max_size=32_768, logger=WISPR_SOCKET_LOGGER) as socket:
+                async with asyncio.timeout(2):
+                    await socket.send(json.dumps({'type': 'auth', 'access_token': self.wispr_key, **wispr_payload(context)}))
+                    while (await receive_wispr_message(socket)).get('status') != 'auth':
+                        pass
+                committed = asyncio.Event()
+                sender = asyncio.create_task(send_wispr_audio(socket, media_type, chunks, committed))
+                receiver = asyncio.create_task(receive_wispr_text(socket, committed, on_partial))
+                try:
+                    await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+                    if receiver.done():
+                        receiver.result()
+                    await sender
+                    return await asyncio.wait_for(receiver, timeout=5)
+                finally:
+                    sender.cancel()
+                    receiver.cancel()
+                    await asyncio.gather(sender, receiver, return_exceptions=True)
+        except TimeoutError:
+            raise SpeechTimeout from None
+        except (OSError, ValueError, WebSocketException):
+            raise SpeechUnavailable from None
 
     def transcribe(self, audio, media_type, scenario, context):
         text, language, _, _ = self.transcribe_with_source(audio, media_type, scenario, context)

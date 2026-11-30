@@ -55,7 +55,7 @@ $env:VISITECHO_DB = '.local/visitecho.sqlite3'
 .\apps\api\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --no-access-log
 ~~~
 
-Use the same local URLs. Local playback uses eSpeak NG when available. Native Windows can also use its installed English voice.
+Use the same local URLs. Local playback uses eSpeak NG when available. Native Windows can also use its installed English voice. Live Wispr recognition from browser recordings uses `ffmpeg`, which is bundled in the Docker image.
 
 ## Run the checks
 
@@ -80,9 +80,9 @@ npm.cmd --prefix apps/web run test:e2e
 | `VISITECHO_SPEECH_MODE` | Use `disabled` for typing, `fixture` for local simulated speech, or `real` for the provider adapter. Hosted mode rejects fixture speech. |
 | `VISITECHO_STATIC_DIR` | Directory containing the compiled frontend. Defaults to `apps/web/dist` in the checkout and `/app/dist` in Docker. |
 | `VISITECHO_SPEECH_PROVIDER` | Select `auto`, `wispr`, or `sarvam` for transcription. Auto selects Wispr when configured and falls back to Sarvam if available. |
-| `WISPR_FLOW_API_KEY`, `WISPR_FLOW_ENDPOINT` | Server-side Wispr transcription credential and optional REST endpoint override. Verify access with the hackathon event kit. |
+| `WISPR_FLOW_API_KEY`, `WISPR_FLOW_ENDPOINT`, `WISPR_FLOW_WS_ENDPOINT` | Server-side Wispr transcription credential and optional REST and WebSocket overrides. Verify access with the hackathon event kit. |
 | `VISITECHO_SARVAM_API_KEY` | Server-side credential for Sarvam synthesis, translation, and transcription. Wispr transcription alone does not provide audio playback. |
-| `VISITECHO_LLM_API_KEY`, `VISITECHO_LLM_PROVIDER`, `VISITECHO_LLM_MODEL` | Optional Gemini slot extraction for synthetic intake. When configured, intake text is sent to Gemini. |
+| `VISITECHO_LLM_API_KEY`, `VISITECHO_LLM_PROVIDER`, `VISITECHO_LLM_MODEL` | Optional Gemini feedback for simulated teach-back and eligible simulated plan queries. Contextual intake extraction runs locally. |
 
 Compose reads optional local overrides from `.env`, with PowerShell environment variables taking precedence. The native commands set variables directly in PowerShell. [.env.example](.env.example) lists the local Compose settings.
 
@@ -93,3 +93,5 @@ If `docker version` can’t connect to the Linux engine, start Docker Desktop an
 Submit once by **30 November at 11:59 p.m.** with the public GitHub repository, a public or unlisted YouTube walkthrough of at most three minutes, and a PDF pitch deck. The deck should describe the problem and solution, the intended users and size of the opportunity, provider dependencies and fallbacks, and the launch plan in readable text.
 
 A live link is optional. For external hosting, configure hosted mode and a strong staff password, use HTTPS, and mount persistent storage for SQLite. Verify the chosen speech providers before describing live recognition or language coverage in the walkthrough. The default walkthrough uses simulated speech.
+
+The [pitch deck](docs/submission/VisitEcho-Pitch-Deck.pdf), [synthetic walkthrough](docs/submission/VisitEcho-Synthetic-Walkthrough.mp4), and [script for the hands-free recording](docs/submission/demo-script.md) are in the repository.
