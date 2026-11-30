@@ -232,3 +232,63 @@ def test_invalid_hosted_configuration_is_rejected(db_path):
         create_app(db_path=db_path, mode='hosted', speech_mode='fixture', password='password with length')
     with pytest.raises(ValueError, match='unique staff password'):
         create_app(db_path=db_path, mode='hosted', speech_mode='disabled', password='visitecho-local')
+
+
+def test_wispr_flow_adapter_and_verbatim_preservation(monkeypatch):
+    class FakeResp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {'raw_text': 'uh I have mild cough for 3 days', 'text': 'I have a mild cough for 3 days.', 'detected_language': 'en-IN'}
+
+    monkeypatch.setattr('app.services.speech.httpx.post', lambda *args, **kwargs: FakeResp())
+    adapter = Speech('real', '', wispr_key='test-wispr-key', provider='wispr')
+    assert adapter.active_stt_provider == 'wispr'
+    transcript, lang = adapter.transcribe(b'RIFF\x00\x00\x00\x00WAVE', 'audio/wav', None, {'language': 'en'})
+    assert transcript == 'uh I have mild cough for 3 days'
+    assert lang == 'en'
+
+
+def test_websocket_speech_stream_and_clinical_ai(client):
+    from app.services.clinical_ai import ClinicalAI
+
+    headers = staff(client)
+    visit, patient = invite(client, headers)
+    send(client, patient + '/consent', {'action': 'accept'})
+
+    with client.websocket_connect(f'{patient}/speech/stream') as ws:
+        ws.send_json({'type': 'start', 'language': 'en', 'purpose': 'intake', 'prompt': 'complaint', 'scenario': 'routine'})
+        ws.send_bytes(b'\x1a\x45\xdf\xa3' + b'\x00' * 16)
+        partial = ws.receive_json()
+        assert partial['type'] == 'partial' and partial['bytes_received'] > 0
+        ws.send_json({'type': 'stop'})
+        final = ws.receive_json()
+        assert final['type'] == 'final' and final['captured'] is True and final['speech_id']
+
+    ai = ClinicalAI()
+    slots = ai.extract_intake_slots('I have a mild cough for 3 days', 'complaint', [])
+    assert slots['complaint'] == 'I have a mild cough for 3 days'
+    assert slots['duration'] == '3 days'
+    assert slots['severity'] == 'Mild'
+
+    item = {'id': 'med1', 'title': 'Paracetamol', 'text': 'Take 2 tablets twice daily after meals.', 'dose': '2 tablets', 'timing': 'twice daily after meals', 'follow_up': '', 'critical': True}
+    status_ok, _, _ = ai.evaluate_teach_back(item, '2 pills morning and night after food', 'fixture')
+    assert status_ok == 'partial'
+    assert ai.evaluate_teach_back(item, 'Take 20 tablets twice daily before meals.', 'real')[0] != 'understood'
+    status_miss, _, re_exp = ai.evaluate_teach_back(item, 'Take 2 pills', 'fixture')
+    assert status_miss == 'partial' and re_exp
+
+    staff_detail = client.get(f"/api/staff/visits/{visit['id']}", headers=headers).json()
+    assert staff_detail['doctor_summary']['disclaimer'] == 'Patient-reported information, not a diagnosis.'
+
+
+def test_stream_empty_fixture_matches_upload(client):
+    _, patient = invite(client, staff(client))
+    send(client, patient + '/consent', {'action': 'accept'})
+    with client.websocket_connect(f'{patient}/speech/stream') as ws:
+        ws.send_json({'type': 'start', 'language': 'en', 'scenario': 'empty'})
+        ws.send_json({'type': 'stop'})
+        result = ws.receive_json()
+    assert result['type'] == 'final'
+    assert result['captured'] is False

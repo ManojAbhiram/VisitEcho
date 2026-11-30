@@ -17,16 +17,27 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
   const [state, setState] = useState('idle')
   const [error, setError] = useState('')
   const [fixture, setFixture] = useState('')
+  const [level, setLevel] = useState(0)
+  const [streamStatus, setStreamStatus] = useState('')
   const ref = useRef(null)
   const stream = useRef(null)
   const recorder = useRef(null)
   const timer = useRef(null)
   const controller = useRef(null)
+  const meterFrame = useRef(null)
+  const audioCtx = useRef(null)
+  const ws = useRef(null)
   const alive = useRef(true)
   const labels = inputs[language] || inputs.en
 
   function stopStream() {
     clearTimeout(timer.current)
+    cancelAnimationFrame(meterFrame.current)
+    setLevel(0)
+    if (audioCtx.current) {
+      audioCtx.current.close().catch(() => {})
+      audioCtx.current = null
+    }
     stream.current?.getTracks().forEach(track => track.stop())
     stream.current = null
   }
@@ -36,6 +47,8 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
     return () => {
       alive.current = false
       controller.current?.abort()
+      ws.current?.close()
+      ws.current = null
       if (recorder.current?.state === 'recording') recorder.current.stop()
       stopStream()
     }
@@ -92,14 +105,100 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
         return
       }
       stream.current = mic
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext
+        if (Ctx) {
+          const ctx = new Ctx()
+          audioCtx.current = ctx
+          const src = ctx.createMediaStreamSource(mic)
+          const analyser = ctx.createAnalyser()
+          analyser.fftSize = 64
+          src.connect(analyser)
+          const data = new Uint8Array(analyser.frequencyBinCount)
+          const tick = () => {
+            if (!alive.current || !audioCtx.current) return
+            analyser.getByteFrequencyData(data)
+            const avg = data.reduce((sum, v) => sum + v, 0) / (data.length || 1)
+            setLevel(Math.min(100, Math.round((avg / 128) * 100)))
+            meterFrame.current = requestAnimationFrame(tick)
+          }
+          tick()
+        }
+      } catch {
+        // AudioContext meter is progressive enhancement only.
+      }
       const chunks = []
       const format = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(candidate => MediaRecorder.isTypeSupported(candidate))
       const entry = new MediaRecorder(mic, format ? { mimeType: format } : undefined)
       recorder.current = entry
-      entry.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
-      entry.onstop = () => { stopStream(); send(new Blob(chunks, { type: entry.mimeType }), simulated ? (fixture || scenario || 'routine') : '') }
-      entry.onerror = () => { stopStream(); setError('Recording stopped. Try again or type your answer.'); setState('idle') }
-      entry.start()
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const chosenFixture = simulated ? (fixture || scenario || 'routine') : ''
+      let socket
+      let streamError
+      try {
+        socket = new WebSocket(`${protocol}//${location.host}/api${endpoint}/speech/stream`)
+        ws.current = socket
+        socket.onmessage = event => {
+          const result = JSON.parse(event.data)
+          if (result.type === 'error') streamError = result.detail
+        }
+        socket.onopen = () => {
+          socket.send(JSON.stringify({ type: 'start', language, purpose, prompt, version, scenario: chosenFixture, mime_type: entry.mimeType }))
+          chunks.forEach(chunk => socket.send(chunk))
+          setStreamStatus('Streaming audio?')
+        }
+      } catch {
+        // The completed recording can still be uploaded over HTTP.
+      }
+      entry.ondataavailable = event => {
+        if (!event.data.size) return
+        chunks.push(event.data)
+        if (socket?.readyState === WebSocket.OPEN) socket.send(event.data)
+      }
+      entry.onstop = () => {
+        stopStream()
+        setStreamStatus('')
+        if (!alive.current) return
+        const upload = () => {
+          if (streamError) {
+            setError(streamError)
+            setState('idle')
+            return
+          }
+          send(new Blob(chunks, { type: entry.mimeType }), chosenFixture)
+        }
+        if (socket?.readyState !== WebSocket.OPEN) {
+          socket?.close()
+          ws.current = null
+          upload()
+          return
+        }
+        setState('checking')
+        let settled = false
+        socket.onmessage = async event => {
+          if (!alive.current || settled) return
+          try {
+            const result = JSON.parse(event.data)
+            if (result.type === 'partial') return
+            settled = true
+            socket.close()
+            if (result.type === 'error') setError(result.detail)
+            else if (!result.text && !result.visit && !result.consent_action) setError('No answer was captured. Try speaking again or type your answer.')
+            else await onResult(result)
+          } catch (problem) {
+            if (alive.current) setError(message(problem))
+          } finally {
+            if (settled && alive.current) setState('idle')
+          }
+        }
+        socket.onclose = () => {
+          if (ws.current === socket) ws.current = null
+          if (!settled && alive.current) upload()
+        }
+        socket.send(JSON.stringify({ type: 'stop' }))
+      }
+      entry.onerror = () => { ws.current?.close(); ws.current = null; stopStream(); setStreamStatus(''); setError('Recording stopped. Try again or type your answer.'); setState('idle') }
+      entry.start(500)
       setState('recording')
       timer.current = setTimeout(() => { if (entry.state === 'recording') entry.stop() }, 30_000)
     } catch (problem) {
@@ -114,6 +213,7 @@ export function VoiceCapture({ endpoint, purpose, language, prompt, version, sim
     <button type="button" className={'button primary voice-button ' + (state === 'recording' ? 'recording' : '')} disabled={state === 'checking' || state === 'requesting'} onClick={record}>
       <span data-recording-pulse>{state === 'recording' ? <Square size={21} /> : <Mic size={23} />}</span>{state === 'recording' ? labels.stop : state === 'checking' ? labels.checking : state === 'requesting' ? 'Opening microphone…' : labels.speak}
     </button>
+    {state === 'recording' && <div className="audio-meter" aria-hidden="true"><div className="audio-meter-bar" style={{ width: `${Math.max(8, level)}%` }} />{streamStatus && <span className="help">{streamStatus}</span>}</div>}
     <button type="button" className="button secondary" onClick={onType} disabled={state !== 'idle'}><Keyboard size={19} />{labels.type}</button>
     {simulated && <details className="fixture-tools"><summary>Simulated speech controls</summary>
       {purpose === 'intake' && <label>Voice fixture<select value={fixture} onChange={event => setFixture(event.target.value)}><option value="">Routine answer</option><option value="urgent">Urgent answer</option><option value="unreliable">Unreliable transcript</option><option value="telugu-english">Telugu and English</option><option value="hindi-english">Hindi and English</option><option value="mixed">Three languages</option></select></label>}

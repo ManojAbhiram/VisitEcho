@@ -78,9 +78,12 @@ npm.cmd --prefix apps/web run test:e2e
 | `VISITECHO_NURSE_PASSWORD` | Optional separate nurse password. Nurse sessions can review intake and save drafts. Clinician sessions confirm the plan. |
 | `VISITECHO_SPEECH_MODE` | Use `disabled` for typing, `fixture` for local simulated speech, or `real` for the provider adapter. Hosted mode rejects fixture speech. |
 | `VISITECHO_STATIC_DIR` | Directory containing the compiled frontend. Defaults to `apps/web/dist` in the checkout and `/app/dist` in Docker. |
-| `VISITECHO_SARVAM_API_KEY` | Server-side credential for the configured Sarvam speech adapter. |
+| `VISITECHO_SPEECH_PROVIDER` | Select `auto`, `wispr`, or `sarvam` for transcription. Auto selects Wispr when configured and falls back to Sarvam if available. |
+| `WISPR_FLOW_API_KEY`, `WISPR_FLOW_ENDPOINT` | Server-side Wispr transcription credential and optional REST endpoint override. Verify access with the hackathon event kit. |
+| `VISITECHO_SARVAM_API_KEY` | Server-side credential for Sarvam synthesis, translation, and transcription. Wispr transcription alone does not provide audio playback. |
+| `VISITECHO_LLM_API_KEY`, `VISITECHO_LLM_PROVIDER`, `VISITECHO_LLM_MODEL` | Optional Gemini slot extraction for synthetic intake. When configured, intake text is sent to Gemini. |
 
-Compose reads optional local overrides from `.env`, with PowerShell environment variables taking precedence. The native commands set variables directly in PowerShell. [.env.example](.env.example) lists the two local Compose overrides.
+Compose reads optional local overrides from `.env`, with PowerShell environment variables taking precedence. The native commands set variables directly in PowerShell. [.env.example](.env.example) lists the local Compose settings.
 
 If `docker version` can’t connect to the Linux engine, start Docker Desktop and wait for it to become ready. If the readiness URL is unavailable after startup, check `docker compose ps` and `docker compose logs visitecho`. If an action fails after submission, reload the relevant visit or queue to check its current state before retrying.
 

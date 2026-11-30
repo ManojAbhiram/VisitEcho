@@ -9,9 +9,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
@@ -19,6 +20,7 @@ from starlette.staticfiles import StaticFiles
 
 from .core import domain as d
 from .db.store import Store, digest, token
+from .services.clinical_ai import ClinicalAI, build_doctor_summary
 from .services.speech import MAX_CAPTURE_BYTES, MAX_JOB_ATTEMPTS, SUPPORTED_AUDIO, Speech, SpeechTimeout, SpeechUnavailable, process_audio_job, valid_audio_header
 
 
@@ -118,6 +120,7 @@ def public_visit(db, visit, settings, role, patient_secret=None, summary=False):
         draft=visit['draft'] if role == 'staff' else None, teach_back=review, share=share, consent=visit['consent'],
         staff_question=visit['staff_question'] if role == 'staff' else bool(visit['staff_question']),
         missing_fields=[key for key in d.PROMPTS if not any(answer['prompt'] == key and not answer['uncertain'] for answer in visit['intake'])],
+        doctor_summary=build_doctor_summary(visit) if role == 'staff' else None,
     )
     return view
 
@@ -214,17 +217,24 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
     staff_password = password or os.getenv('VISITECHO_STAFF_PASSWORD') or (LOCAL_PASSWORD if mode == 'local' else '')
     nurse_password = os.getenv('VISITECHO_NURSE_PASSWORD', '')
     credential = os.getenv('VISITECHO_SARVAM_API_KEY', '')
+    wispr_key = os.getenv('WISPR_FLOW_API_KEY', '')
     if mode not in ('local', 'hosted') or speech_mode not in ('fixture', 'disabled', 'real'):
         raise ValueError('Invalid VisitEcho mode or speech mode.')
     if mode == 'hosted' and (speech_mode == 'fixture' or staff_password == LOCAL_PASSWORD or len(staff_password) < 16):
         raise ValueError('Hosted mode requires a unique staff password of at least 16 characters and disables fixture speech.')
-    if speech_mode == 'real' and not credential and adapter is None:
-        raise ValueError('Real speech requires VISITECHO_SARVAM_API_KEY.')
+    if speech_mode == 'real' and not (credential or wispr_key) and adapter is None:
+        raise ValueError('Real speech requires WISPR_FLOW_API_KEY or VISITECHO_SARVAM_API_KEY.')
     if mode == 'hosted' and nurse_password and (len(nurse_password) < 16 or nurse_password == LOCAL_PASSWORD or nurse_password == staff_password):
         raise ValueError('Hosted mode requires a distinct nurse password of at least 16 characters.')
     store = Store(db_path or os.getenv('VISITECHO_DB') or '.local/visitecho.sqlite3')
-    speech = adapter or Speech(speech_mode, credential)
-    settings = {'mode': mode, 'speech_mode': speech_mode, 'simulated_speech': speech_mode == 'fixture'}
+    speech = adapter or Speech(speech_mode, credential, wispr_key=wispr_key)
+    ai = ClinicalAI()
+    settings = {
+        'mode': mode,
+        'speech_mode': speech_mode,
+        'simulated_speech': speech_mode == 'fixture',
+        'speech_provider': getattr(speech, 'active_stt_provider', speech_mode),
+    }
     voice_proof = secrets.token_bytes(32)
 
     async def audio_worker(stop):
@@ -407,6 +417,7 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
         translation = None
         if language != 'en' and (not urgent or speech_mode == 'fixture') and hasattr(speech, 'translate'):
             translation = speech.translate(body.text, language)
+        extracted = {} if urgent or d.ambiguous(body.text) else ai.extract_intake_slots(body.text, prompt['id'], snapshot['intake'])
 
         with store.connect(write=True) as db:
             visit, prompt = current_intake(db)
@@ -416,7 +427,8 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
                 raise conflict()
             captured = expected_speech(visit, 'intake', body.speech_id)
             transcript = captured['transcript'] if captured else None
-            source = 'Speech service transcript' if transcript else 'Typed answer'
+            source = 'verbatim' if (captured and captured.get('verbatim')) else ('Speech service transcript' if transcript else 'Typed answer')
+            visit.setdefault('extracted_slots', {}).update(extracted)
             visit['intake'].append({
                 'prompt': prompt['id'], 'text': body.text, 'transcript': transcript, 'source': source,
                 'language': language or body.language or visit['language'], 'speaker': body.speaker,
@@ -508,8 +520,10 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
                 raise conflict('This teach-back step is no longer active.')
             captured = expected_speech(visit, 'teach-back', body.speech_id)
             item = next(item for item in plan['items'] if item['id'] == current)
-            result, reason = d.assess(item, body.text, speech_mode)
+            result, reason, re_explanation = ai.evaluate_teach_back(item, body.text, speech_mode, visit.get('language', 'en'))
             attempt = {'item_id': current, 'status': result, 'quote': body.text, 'reason': reason, 'speaker': body.speaker, 'at': d.timestamp()}
+            if re_explanation:
+                attempt['re_explanation'] = re_explanation
             if captured:
                 attempt['transcript'] = captured['transcript']
             review['attempts'].append(attempt)
@@ -603,16 +617,15 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
             if not plan:
                 raise conflict('A clinician-confirmed plan is required.')
             check_version(body.version, plan['version'])
-            item = d.question_item(plan, body.text)
+            answer_text, item = ai.answer_plan_question(plan, body.text, visit.get('language', 'en'))
             if item:
                 patient_item = {key: value for key, value in item.items() if key != 'source'}
-                return {'answer': item['text'], 'item': patient_item, 'staff_requested': False}
+                return {'answer': answer_text, 'item': patient_item, 'staff_requested': False}
             requested = body.request_staff and body.context == 'clinic' and visit['phase'] != 'complete'
             if requested:
                 visit['staff_question'] = {'text': body.text, 'at': d.timestamp(), 'version': plan['version']}
                 store.save(db, visit)
-            message = d.CONTACT[d.LANGUAGES[visit['language']]]
-            return {'answer': message, 'item': None, 'staff_requested': requested}
+            return {'answer': answer_text, 'item': None, 'staff_requested': requested}
 
     def caregiver_visit(db, secret):
         grant = db.execute('SELECT * FROM caregiver_grants WHERE token_hash=? AND expires_at > ?', (digest(secret), d.timestamp())).fetchone()
@@ -713,13 +726,7 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
                 raise missing()
         return media(data, None)
 
-    @app.post('/api/patient/{secret}/speech')
-    async def transcribe(
-        secret: str, audio: UploadFile | None = File(default=None),
-        scenario: str | None = Form(default=None, max_length=40), language: d.Language | None = Form(default=None),
-        purpose: Literal['intake', 'consent', 'teach-back'] = Form(default='intake'),
-        prompt: str | None = Form(default=None, max_length=300), version: int | None = Form(default=None),
-    ):
+    def speech_reference(secret, purpose, language, prompt, version):
         with store.connect() as db:
             invitation, visit = patient_state(store, db, secret)
             reference = {'language': language or (visit['language'] if visit else 'en'), 'purpose': purpose, 'prompt': '', 'text': ''}
@@ -745,8 +752,10 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
                 reference['text'] = item['text']
         if speech_mode == 'disabled':
             raise Problem(503, 'speech-disabled', 'Recording is unavailable in this environment.', 'Type your answer or use the consent buttons.')
-        capture = await audio.read(MAX_CAPTURE_BYTES + 1) if audio else b''
-        media_type = (audio.content_type or '').split(';')[0].lower() if audio else ''
+        return invitation, visit, reference
+
+    async def process_capture(secret, capture, media_type, scenario, reference, invitation, visit):
+        purpose = reference['purpose']
         if len(capture) > MAX_CAPTURE_BYTES:
             raise Problem(413, 'capture-too-large', 'The recording exceeds the upload limit.', 'Record a shorter answer or type it.')
         if capture and speech_mode != 'fixture' and (media_type not in SUPPORTED_AUDIO or not valid_audio_header(capture, media_type)):
@@ -754,8 +763,15 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
         if (not capture and speech_mode != 'fixture') or scenario == 'empty' and speech_mode == 'fixture':
             return {'captured': False, 'text': '', 'transcript': '', 'source': None, 'language': None}
         failure = None
+        provider = getattr(speech, 'active_stt_provider', speech_mode)
+        verbatim = False
         try:
-            transcript, detected = await run_in_threadpool(speech.transcribe, capture, media_type, scenario, reference)
+            if adapter is None:
+                transcript, detected, provider, verbatim = await run_in_threadpool(
+                    speech.transcribe_with_source, capture, media_type, scenario, reference,
+                )
+            else:
+                transcript, detected = await run_in_threadpool(speech.transcribe, capture, media_type, scenario, reference)
         except SpeechUnavailable as exc:
             transcript, detected = '', None
             failure = 'provider-timeout' if isinstance(exc, SpeechTimeout) else 'provider-unavailable'
@@ -791,10 +807,73 @@ def create_app(*, db_path=None, mode=None, speech_mode=None, password=None, adap
             updated['state_revision'] += 1
             updated['speech_pending'] = {
                 'id': speech_id, 'purpose': purpose, 'revision': updated['state_revision'],
-                'transcript': transcript, 'language': detected,
+                'transcript': transcript, 'language': detected, 'provider': provider, 'verbatim': verbatim,
             }
             store.save(db, updated)
-            return {'captured': True, 'text': transcript, 'transcript': transcript, 'source': 'Speech service transcript', 'language': detected, 'speech_id': speech_id}
+            source_label = 'verbatim' if verbatim else 'Speech service transcript'
+            return {'captured': True, 'text': transcript, 'transcript': transcript, 'source': source_label, 'language': detected, 'speech_id': speech_id, 'provider': provider}
+
+    @app.post('/api/patient/{secret}/speech')
+    async def transcribe(
+        secret: str, audio: UploadFile | None = File(default=None),
+        scenario: str | None = Form(default=None, max_length=40), language: d.Language | None = Form(default=None),
+        purpose: Literal['intake', 'consent', 'teach-back'] = Form(default='intake'),
+        prompt: str | None = Form(default=None, max_length=300), version: int | None = Form(default=None),
+    ):
+        invitation, visit, reference = speech_reference(secret, purpose, language, prompt, version)
+        capture = await audio.read(MAX_CAPTURE_BYTES + 1) if audio else b''
+        media_type = (audio.content_type or '').split(';')[0].lower() if audio else ''
+        return await process_capture(secret, capture, media_type, scenario, reference, invitation, visit)
+
+    class StreamStart(BaseModel):
+        type: Literal['start']
+        language: d.Language | None = None
+        purpose: Literal['intake', 'consent', 'teach-back'] = 'intake'
+        prompt: str | None = Field(default=None, max_length=300)
+        version: int | None = None
+        scenario: str | None = Field(default=None, max_length=40)
+        mime_type: str = Field(default='audio/webm', max_length=200)
+
+    class StreamStop(BaseModel):
+        type: Literal['stop']
+
+    @app.websocket('/api/patient/{secret}/speech/stream')
+    async def transcribe_stream(websocket: WebSocket, secret: str):
+        await websocket.accept()
+        try:
+            async with asyncio.timeout(40):
+                first = await websocket.receive()
+                if first['type'] == 'websocket.disconnect':
+                    return
+                config = StreamStart.model_validate_json(first.get('text') or '')
+                invitation, visit, reference = speech_reference(
+                    secret, config.purpose, config.language, config.prompt, config.version,
+                )
+                chunks = bytearray()
+                while True:
+                    message = await websocket.receive()
+                    if message['type'] == 'websocket.disconnect':
+                        return
+                    if message.get('bytes') is not None:
+                        if len(chunks) + len(message['bytes']) > MAX_CAPTURE_BYTES:
+                            raise Problem(413, 'capture-too-large', 'The recording exceeds the upload limit.', 'Record a shorter answer or type it.')
+                        chunks.extend(message['bytes'])
+                        await websocket.send_json({'type': 'partial', 'bytes_received': len(chunks)})
+                    else:
+                        StreamStop.model_validate_json(message.get('text') or '')
+                        break
+                media_type = config.mime_type.split(';')[0].lower()
+                result = await process_capture(
+                    secret, bytes(chunks), media_type, config.scenario, reference, invitation, visit,
+                )
+            await websocket.send_json({'type': 'final', **result})
+        except WebSocketDisconnect:
+            return
+        except Problem as problem:
+            await websocket.send_json({**problem.payload, 'type': 'error'})
+        except (ValidationError, TimeoutError):
+            await websocket.send_json({'type': 'error', 'detail': 'The recording could not be completed.'})
+        await websocket.close()
 
     default_static = Path(__file__).resolve().parents[2] / 'web' / 'dist'
     static = Path(os.getenv('VISITECHO_STATIC_DIR', str(default_static))).resolve()

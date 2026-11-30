@@ -25,9 +25,34 @@ class SpeechTimeout(SpeechUnavailable):
 
 
 class Speech:
-    def __init__(self, mode, credential):
+    def __init__(
+        self,
+        mode,
+        credential='',
+        *,
+        wispr_key='',
+        wispr_endpoint='',
+        provider='',
+    ):
         self.mode = mode
         self.credential = credential
+        self.wispr_key = wispr_key or os.getenv('WISPR_FLOW_API_KEY', '')
+        self.wispr_endpoint = wispr_endpoint or os.getenv('WISPR_FLOW_ENDPOINT', 'https://platform-api.wisprflow.ai/api/v1/dash/api')
+        self.provider = provider or os.getenv('VISITECHO_SPEECH_PROVIDER', 'auto')
+        if self.provider not in ('auto', 'wispr', 'sarvam'):
+            raise ValueError('Invalid VISITECHO_SPEECH_PROVIDER.')
+        if mode == 'real' and not (self.wispr_key if self.active_stt_provider == 'wispr' else self.credential):
+            raise ValueError('Real speech requires a key for the selected transcription provider.')
+
+    @property
+    def active_stt_provider(self):
+        if self.mode != 'real':
+            return self.mode
+        if self.provider == 'wispr' or (self.provider == 'auto' and self.wispr_key):
+            return 'wispr'
+        if self.credential:
+            return 'sarvam'
+        return 'none'
 
     def request(self, path, timeout, **data):
         try:
@@ -42,11 +67,65 @@ class Speech:
         except (httpx.HTTPError, ValueError):
             raise SpeechUnavailable from None
 
+    def transcribe_wispr(self, audio, media_type, context):
+        """Transcribe audio via Wispr Flow REST API, preserving verbatim text when available."""
+        if not self.wispr_key:
+            raise SpeechUnavailable
+        lang_hint = context.get('language') or 'en'
+        payload = {
+            'audio': base64.b64encode(audio).decode('ascii'),
+            'languages': list(dict.fromkeys((lang_hint, 'en', 'hi', 'te'))),
+            'context': {
+                'app': {'name': 'VisitEcho', 'type': 'healthcare'},
+                'dictionary_context': ['VisitEcho', 'paracetamol', 'tablet', 'follow-up'],
+                'verbatim': True,
+            },
+        }
+        try:
+            response = httpx.post(
+                self.wispr_endpoint,
+                headers={
+                    'Authorization': f'Bearer {self.wispr_key}',
+                    'Content-Type': 'application/json',
+                },
+                json=payload,
+                timeout=4.0,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except httpx.TimeoutException:
+            raise SpeechTimeout from None
+        except (httpx.HTTPError, ValueError):
+            raise SpeechUnavailable from None
+        if not isinstance(data, dict):
+            raise SpeechUnavailable
+        raw_text = data.get('raw_text') or data.get('verbatim')
+        verbatim = isinstance(raw_text, str) and bool(raw_text.strip())
+        transcript = raw_text if verbatim else data.get('text') or data.get('transcript')
+        detected = data.get('detected_language') or data.get('language')
+        if isinstance(detected, str):
+            detected = detected.split('-')[0].lower()
+        if not isinstance(transcript, str) or len(transcript) > 2000 or not any(ch.isalnum() for ch in transcript):
+            transcript = ''
+        return transcript.strip(), detected if detected in ('en', 'hi', 'te') else None, verbatim
+
     def transcribe(self, audio, media_type, scenario, context):
+        text, language, _, _ = self.transcribe_with_source(audio, media_type, scenario, context)
+        return text, language
+
+    def transcribe_with_source(self, audio, media_type, scenario, context):
         if self.mode == 'disabled':
             raise SpeechUnavailable
         if self.mode == 'fixture':
-            return self.fixture_transcript(scenario, context)
+            transcript, language = self.fixture_transcript(scenario, context)
+            return transcript, language, 'fixture', False
+        if self.active_stt_provider == 'wispr':
+            try:
+                transcript, language, verbatim = self.transcribe_wispr(audio, media_type, context)
+                return transcript, language, 'wispr', verbatim
+            except SpeechUnavailable:
+                if not self.credential or self.provider == 'wispr':
+                    raise
         extension = {'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/mp4': 'mp4', 'video/mp4': 'mp4', 'audio/mpeg': 'mp3'}.get(media_type, 'webm')
         response = self.request('speech-to-text', 2.5, data={
             'model': 'saaras:v4', 'mode': 'codemix', 'language_code': 'unknown',
@@ -62,7 +141,7 @@ class Speech:
         transcript = response.get('transcript')
         if not isinstance(transcript, str) or len(transcript) > 2000 or not any(ch.isalnum() for ch in transcript):
             transcript = ''
-        return transcript.strip(), language if language in ('en', 'hi', 'te') else None
+        return transcript.strip(), language if language in ('en', 'hi', 'te') else None, 'sarvam', False
 
     @staticmethod
     def fixture_transcript(scenario, context):

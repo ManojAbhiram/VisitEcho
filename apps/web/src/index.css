@@ -259,3 +259,6 @@ dialog::backdrop { background: #101e2c65; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
 }
+.audio-meter { display: grid; gap: 4px; padding: 8px; background: var(--surface-subtle); border: 1px solid var(--divider); border-radius: 8px; }
+.audio-meter-bar { height: 4px; border-radius: 999px; background: var(--primary); }
+.plan-fields b svg { vertical-align: middle; }

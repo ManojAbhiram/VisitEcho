@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, AudioLines, CircleAlert, CircleCheck, Clock3, HeartHandshake, Keyboard, MessageCircle, Play, Share2, ShieldCheck, Trash2, Volume2 } from 'lucide-react'
+import { ArrowRight, AudioLines, Calendar, CircleAlert, CircleCheck, Clock3, Download, HeartHandshake, Keyboard, MessageCircle, Play, Share2, ShieldCheck, Trash2, Volume2 } from 'lucide-react'
 import gsap from 'gsap'
 import { useGSAP } from '@gsap/react'
 import { api, linkFor, message } from '../api.js'
@@ -124,13 +124,14 @@ function PlanAudio({ plan, onRetry, allowRetry = false }) {
     <Button className="button primary voice-button" icon={playing ? AudioLines : Play} disabled={!ready && !(failed && allowRetry)} onClick={ready ? play : onRetry}>
       {ready ? (playing ? 'Pause playback' : 'Play my plan') : failed ? (allowRetry ? 'Retry plan audio' : 'Audio unavailable') : 'Preparing audio…'}
     </Button>
+    {ready && <a className="button secondary" href={plan.audio_url} download={`visitecho-plan-v${plan.version}.wav`}><Download size={18} /> Download audio recap</a>}
     <Feedback error>{error}</Feedback>
   </div>
 }
 
 function PlanItems({ plan }) {
   return <ul className="plan-items" lang={plan.language}>{plan.items.map(item => <li key={item.id}><strong>{item.title}</strong><p>{item.text}</p>
-    {(item.dose || item.timing || item.follow_up) && <div className="plan-fields">{[['Dose', item.dose], ['Timing', item.timing], ['Follow-up', item.follow_up]].filter(([, value]) => value).map(([name, value]) => <span key={name}><b>{name}</b>{value}</span>)}</div>}</li>)}</ul>
+    {(item.dose || item.timing || item.follow_up) && <div className="plan-fields">{[['Dose', item.dose], ['Timing', item.timing, Clock3], ['Follow-up', item.follow_up, Calendar]].filter(([, value]) => value).map(([name, value, Icon]) => <span key={name}><b>{Icon && <Icon size={14} aria-hidden="true" />} {name}</b>{value}</span>)}</div>}</li>)}</ul>
 }
 
 function Replay({ visit, endpoint, run, busy, notify, onDeleted }) {
@@ -254,7 +255,7 @@ export function Patient({ token, config }) {
         <h1 className="prompt" lang={visit.plan.language}>{item.text}</h1>
         <p>{labels.repeat}</p>
         <PromptAudio key={visit.plan.version + ':' + item.id} label="Hear this instruction" url={'/api' + endpoint + '/item-audio/' + visit.plan.version + '?item_id=' + encodeURIComponent(item.id)} />
-        {visit.teach_back?.repeat_count > 0 && <Feedback>Review the instruction above and try again. You can ask clinic staff for help.</Feedback>}
+        {visit.teach_back?.repeat_count > 0 && <Feedback>{visit.teach_back?.attempts?.at(-1)?.re_explanation || 'Review the instruction above and try again. You can ask clinic staff for help.'}</Feedback>}
         <Answer key={visit.plan.version + ':' + item.id} endpoint={endpoint} purpose="teach-back" prompt={item.id} version={visit.plan.version} language={visit.plan.language} interfaceLanguage={language} busy={busy} simulated={simulated} assisted={visit.assisted || visit.caregiver_assisted} onVisit={snapshot.update} onAnswer={body => run('/teach-back', { ...body, item_id: item.id, version: visit.plan.version })} />
       </div></section>}
       {visit.status === 'review' && <Feedback>Clinic staff will help you review the remaining instructions. You can still replay your confirmed plan.</Feedback>}
