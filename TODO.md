@@ -82,8 +82,8 @@ Currently `apps/api/app/core/domain.py` uses static question lists, keyword sets
 
 ## P3 — Build for Bharat Hackathon Deployment & Submission
 
-- [ ] **Official Docker Template Alignment**: Check Scaler's Round 2 dashboard for the official Docker template/entrypoint and align `Dockerfile` and `compose.yaml` if required.
-- [ ] **Production Hosting & Persistence**:
+- [x] **Docker prototype configuration**: Provide `docker-compose.yml`, publish port 8000, and default to key-free simulated speech.
+- [ ] **Optional Hosting & Persistence**:
   - [ ] Deploy container to an HTTPS host (Render / Railway / Fly.io / Cloud Run / AWS) with a persistent volume mounted for SQLite (`VISITECHO_DB`).
   - [ ] Verify container restart preserves active visits and audio jobs.
   - [ ] Set `VISITECHO_MODE=hosted`, `VISITECHO_SPEECH_MODE=real`, and strong `>= 16` char staff/nurse passwords.
@@ -94,4 +94,4 @@ Currently `apps/api/app/core/domain.py` uses static question lists, keyword sets
 - [ ] **Submission Package**:
   - [ ] Record public walkthrough video demonstrating hands-free Wispr Flow usage and the full visit loop.
   - [ ] Finalize Idea Deck / presentation slides.
-  - [ ] Submit source repo, live HTTPS link (active through Dec 2), walkthrough video, and deck on the Scaler dashboard.
+  - [ ] Submit the public GitHub repository, a public or unlisted YouTube walkthrough of at most three minutes, and the PDF pitch deck by 30 November at 11:59 p.m. Include the live URL if available.

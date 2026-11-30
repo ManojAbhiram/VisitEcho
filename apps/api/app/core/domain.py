@@ -219,7 +219,7 @@ URGENT_RULES = (
 
 
 def urgent_match(text):
-    clauses = re.split(r'[,.;!?।]|\b(?:but|however|though|and i|and they)\b', text.casefold())
+    clauses = re.split(r'[,.;!?।]|\b(?:but|however|though|and (?:i|they|now))\b', text.casefold())
     for clause in clauses:
         words = normalized(clause)
         for rule in URGENT_RULES:
